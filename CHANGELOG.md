@@ -11,6 +11,12 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.22 (2026-11-28)
+
+- Marking a conversation as unread marks only the latest message someone else sent, not the whole conversation, so your own replies stay read.
+- New in Settings → General: Update automatically. Choose how long Satchel should go unused (5 to 60 minutes) before it installs a downloaded update and restarts by itself. It waits while you're writing or sending a message. Off unless you turn it on.
+- Web pages saved as .mht now open in the attachment viewer, and its toolbar is tidier.
+
 ## 0.1.21 (2026-11-27)
 
 - Plain-text mail that the sender's app broke into short lines now flows as normal paragraphs, instead of breaking twice and leaving ragged gaps.
