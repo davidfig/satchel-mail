@@ -4,6 +4,9 @@
 import { transport } from '../transport';
 import { errorToast, toast, type ToastHandle } from '../lib/ui';
 import { showChangelog } from './changelog';
+import { composing } from '../views/mail/composer';
+import { replyTyped } from '../views/mail/reply-box';
+import { AUTO_UPDATE_TICK_MS, autoUpdateMinutes, autoUpdateTick, storedLastUpdate, storeLastUpdate, watchActivity, type AutoUpdateHost } from './auto-update';
 
 /** The version this window last ran, to tell that an update installed. */
 const LAST_VERSION_KEY = 'satchel.lastVersion';
@@ -46,6 +49,31 @@ async function announceUpdate() {
   if (last && last !== version) toast(`Updated to satchel.email ${version}`, { kind: 'success', ms: 12000, action: whatsNew(version) });
 }
 
+/** Update automatically (0083): installs a downloaded update once the app has been left alone. */
+function updateWhenIdle() {
+  const lastActivity = watchActivity(window);
+  const host: AutoUpdateHost = {
+    now: Date.now,
+    minutes: autoUpdateMinutes,
+    lastActivity,
+    busy: () => composing()
+      ?? (replyTyped() ? 'reply typed' : null)
+      ?? (document.querySelector('.modal-backdrop') ? 'dialog open' : null),
+    pending: () => transport.host<string | null>('update_ready').catch(() => null),
+    apply: async () => {
+      const shown = toast('Installing the update. Satchel restarts when it’s done…', { persist: true, fixed: true });
+      // On success the app restarts; a failure is shown, and the gap stops it trying again at once.
+      await transport.host('install_update').catch((e) => {
+        shown.dismiss();
+        throw e;
+      });
+    },
+    lastUpdate: storedLastUpdate,
+    noteUpdate: storeLastUpdate,
+  };
+  window.setInterval(() => void autoUpdateTick(host).catch(errorToast), AUTO_UPDATE_TICK_MS);
+}
+
 /** The toast of a check the user asked for, while it runs. */
 let checking: ToastHandle | null = null;
 
@@ -55,6 +83,7 @@ export function installUpdates() {
   transport.onUpdateProgress(({ version, percent }) => {
     checking?.setMessage(`Downloading satchel.email ${version}…${percent === null ? '' : ` ${percent}%`}`);
   });
+  if (transport.kind === 'tauri') updateWhenIdle();
   let offered = '';
   transport.onUpdateReady((version) => {
     if (version === offered) return;

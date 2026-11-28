@@ -6,7 +6,7 @@ import { shortName } from '../../lib/format';
 import { folderDialog } from '../../lib/folders';
 import { favoriteItem, openPerson } from '../../lib/person';
 import { confirmDialog, copyText, errorToast, popupMenu, toast } from '../../lib/ui';
-import { threadMarkdown } from '../../lib/thread';
+import { latestFromOthers, threadMarkdown } from '../../lib/thread';
 import type { Command, MenuItem } from '../../lib/ui';
 import { store } from '../../state';
 import type { Mailbox, MessageDetail, Thread, ThreadSummary, UnsubscribeEmail } from '../../types';
@@ -87,6 +87,17 @@ export async function messageIds(view: MailView, threads: ThreadSummary[]): Prom
   return out;
 }
 
+async function unreadIds(view: MailView, threads: ThreadSummary[]): Promise<string[]> {
+  const me = store.state.myEmails;
+  const out: string[] = [];
+  for (const t of threads) {
+    const msgs = view.openThread?.thread_id === t.thread_id ? view.openThread.messages : (await api.getThread(t.thread_id)).messages;
+    const id = latestFromOthers(msgs, me);
+    if (id) out.push(id);
+  }
+  return out;
+}
+
 /** Whether the targeted conversations are in Spam (so "!" means Not spam). */
 export function inSpam(view: MailView, threads = view.targetThreads()): boolean {
   return threads.length > 0 && threads.every((t) => isJunk(t.mailbox_ids));
@@ -103,7 +114,7 @@ export async function act(view: MailView, kind: Action, threads = view.targetThr
     if (inTrash && !(await confirmDialog('Delete forever?', 'These messages will be permanently deleted.', 'Delete', true))) return;
   }
   // Starts reading the open thread's ids synchronously, before removeNow closes it.
-  const write = send(kind, view.messageIds(threads));
+  const write = send(kind, kind === 'unread' ? unreadIds(view, threads) : view.messageIds(threads));
   if (moved) removeNow(view, threads, write);
   try {
     const note = await write;

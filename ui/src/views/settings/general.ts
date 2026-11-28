@@ -8,6 +8,7 @@ import { errorToast, toast } from '../../lib/ui';
 import { applyTheme, store } from '../../state';
 import { transport } from '../../transport';
 import { field } from './form';
+import { AUTO_UPDATE_CHOICES, autoUpdateMinutes, setAutoUpdateMinutes, type AutoUpdateMinutes } from '../../app/auto-update';
 import type { MirrorSettings, Settings } from '../../types';
 import type { SettingsView } from './index';
 
@@ -123,6 +124,8 @@ export function general(view: SettingsView, el: HTMLElement) {
   const defaultAlert = h('select', { on: { change: (e: Event) => save({ default_alert_minutes: optional(value(e)) }) } },
     [['', 'None'], ...TIMED_ALERTS.map((m) => [String(m), alertLabel(m, false)])].map(option(s.default_alert_minutes)));
   const trashUnsub = h('input', { type: 'checkbox', checked: s.trash_on_unsubscribe, on: { change: (e: Event) => save({ trash_on_unsubscribe: (e.currentTarget as HTMLInputElement).checked }) } });
+  const autoUpdate = h('select', { on: { change: (e: Event) => setAutoUpdateMinutes(Number(value(e)) as AutoUpdateMinutes) } },
+    AUTO_UPDATE_CHOICES.map((m) => h('option', { value: String(m), selected: autoUpdateMinutes() === m }, m === 0 ? 'Off' : `After ${m} minutes without activity`)));
   patch(el,
     h('h1', 'General'),
     h('div.form',
@@ -134,7 +137,9 @@ export function general(view: SettingsView, el: HTMLElement) {
       h('label.row.inline', trashUnsub, 'Move mail to Trash when you unsubscribe from it'),
       h('label.row.inline', notify, 'Show a notification when new mail arrives in an inbox (only while you’re in another app)'),
       h('label.row.inline', alertsOn, 'Show calendar alerts (and a notification while you’re in another app)'),
-      field('Default alert for new events', defaultAlert, 'For events you create here. Alerts are saved with each event, so your other devices use them too.')));
+      field('Default alert for new events', defaultAlert, 'For events you create here. Alerts are saved with each event, so your other devices use them too.'),
+      // Only the desktop app updates itself; `satchel serve` updates with the CLI.
+      transport.kind === 'tauri' && field('Update automatically', autoUpdate, 'Installs a downloaded update by itself once you haven’t used Satchel for this long and nothing is being written or sent. Satchel restarts; your mail is kept. Only on this computer.')));
 }
 
 export async function activity(view: SettingsView, el: HTMLElement) {

@@ -30,6 +30,14 @@ export function trimUrl(url: string): [string, string] {
 
 export const isAttribution = (l: string) => /^On .+wrote:\s*$/.test(l.trim()) || /^-{2,} ?(Original|Forwarded) [Mm]essage/.test(l.trim());
 
+/** The message "Mark as unread" marks in each conversation: the latest one
+ *  someone else sent, or the latest one if all are yours. Marking the whole
+ *  conversation would make your own sent replies unread too. */
+export function latestFromOthers(messages: Pick<MessageDetail, 'id' | 'from'>[], me: Set<string>): string | undefined {
+  const theirs = messages.filter((m) => !m.from || !me.has(m.from.email.toLowerCase()));
+  return (theirs.length ? theirs : messages).at(-1)?.id;
+}
+
 export interface FoldPlan {
   /** Index of the first unread message from someone else, or -1. */
   firstNew: number;

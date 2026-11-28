@@ -30,7 +30,8 @@ could turn it on, but nothing built a feed or used it.
   version in the background, then shows a toast that stays until dismissed:
   "satchel.email X is ready to install — Restart to update". Nothing
   installs without that click: restarting closes the window and stops syncs,
-  so the user picks the moment. Dismissed, it isn't offered again until the
+  so the user picks the moment (unless they turn on Update automatically,
+  0083). Dismissed, it isn't offered again until the
   app restarts, a newer version comes out, or the user asks.
 - **Asking:** Help > Check for Updates (the command palette off the Mac, which
   has no menu bar) runs the same check now and says what it found.

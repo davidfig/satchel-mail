@@ -13,6 +13,9 @@ import { warnings } from './message-body';
 /** Unsent inline replies by thread, so switching threads doesn't lose them. */
 const pendingText = new Map<string, string>();
 
+/** Whether a reply has been typed and not sent: it lives only in memory, so updating by itself waits. */
+export const replyTyped = () => [...pendingText.values()].some((t) => t.trim() !== '');
+
 /** Mail nobody expects an answer to, in a thread you've never written in: the
  *  core marks the latest message from someone else as list or machine mail. */
 function isBulk(thread: Thread, mine: Mine): boolean {

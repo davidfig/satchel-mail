@@ -12,6 +12,13 @@ const UNDO_SECONDS = 5;
 /** The open composer. `keep` saves its draft, closes it, and says whether
  *  there was a draft to keep. */
 let open: { keep: () => boolean } | null = null;
+/** Sends waiting out their undo window: they live only in memory until then. */
+let waiting = 0;
+
+/** Why the app shouldn't restart now, for updating by itself: a message being written or about to send. */
+export function composing(): string | null {
+  return open ? 'composer open' : waiting ? 'send waiting' : null;
+}
 
 function addrField(label: string, value: string, onInput: (v: string) => void) {
   const input = h('input', { type: 'text', value, autocomplete: 'off', spellcheck: false, 'aria-label': label });
@@ -68,9 +75,11 @@ export function sendWithUndo(d: Draft, restore: () => void) {
   let left = UNDO_SECONDS;
   let settled = false;
   const message = () => `Sending in ${left} second${left === 1 ? '' : 's'}…`;
+  waiting++;
   const settle = () => {
     if (settled) return false;
     settled = true;
+    waiting--;
     clearInterval(tick);
     clearTimeout(timer);
     return true;

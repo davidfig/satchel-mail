@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { DOMParser } from 'linkedom';
-import { findDeceptiveLink, followHref, followTarget, linkScheme, looksDesigned, planFold, routeLinks, stripHtmlQuotes, threadMarkdown, trimUrl } from '../src/lib/thread.ts';
+import { findDeceptiveLink, latestFromOthers, followHref, followTarget, linkScheme, looksDesigned, planFold, routeLinks, stripHtmlQuotes, threadMarkdown, trimUrl } from '../src/lib/thread.ts';
 import type { MessageDetail } from '../src/types/index.ts';
 
 globalThis.DOMParser = DOMParser as unknown as typeof globalThis.DOMParser;
@@ -275,5 +275,22 @@ describe('threadMarkdown', () => {
 
   test('a body with backticks gets a longer fence', () => {
     assert.match(threadMarkdown('x', [msg({ text_body: 'run ```ls```' })]), /````text\nrun ```ls```\n````/);
+  });
+});
+
+describe('latestFromOthers', () => {
+  const me = new Set(['me@x.test']);
+  const m = (id: string, email: string | null) => ({ id, from: email ? { name: null, email } : null });
+
+  test('skips your own replies at the end', () => {
+    assert.equal(latestFromOthers([m('1', 'bob@x.test'), m('2', 'carol@x.test'), m('3', 'Me@X.test')], me), '2');
+  });
+
+  test('falls back to the latest when every message is yours', () => {
+    assert.equal(latestFromOthers([m('1', 'me@x.test'), m('2', 'me@x.test')], me), '2');
+  });
+
+  test('an empty conversation marks nothing', () => {
+    assert.equal(latestFromOthers([], me), undefined);
   });
 });
