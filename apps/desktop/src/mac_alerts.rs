@@ -248,12 +248,19 @@ fn post(id: &str, a: &CalendarAlert, wait: Option<f64>) {
     add(&request);
 }
 
-/// A plain notification, now (new mail).
-pub fn notify(title: &str, body: &str) {
+/// Identifiers of plain notifications: `ui/{the UI's id}`, or `ui/` and a
+/// timestamp when the UI has nothing to do on a click.
+const UI_PREFIX: &str = "ui/";
+
+/// A plain notification, now (new mail, a signed-out account).
+pub fn notify(title: &str, body: &str, ui_id: Option<&str>) {
     let content = UNMutableNotificationContent::new();
     content.setTitle(&NSString::from_str(title));
     content.setBody(&NSString::from_str(body));
-    let id = format!("mail/{}", Utc::now().timestamp_nanos_opt().unwrap_or_default());
+    let id = match ui_id {
+        Some(ui) => format!("{UI_PREFIX}{ui}"),
+        None => format!("{UI_PREFIX}@{}", Utc::now().timestamp_nanos_opt().unwrap_or_default()),
+    };
     add(&UNNotificationRequest::requestWithIdentifier_content_trigger(&NSString::from_str(&id), &content, None));
 }
 
@@ -354,8 +361,14 @@ pub async fn allowed() -> bool {
 async fn respond(identifier: String, action: String) {
     let Some(h) = HOST.get() else { return };
     let Some(alert) = alert_id(&identifier).map(String::from) else {
-        // Not an alert (new mail): bring the app forward.
+        // Not an alert (new mail): bring the app forward, and let the UI
+        // show what it was about.
         show_window(h);
+        if action == "open"
+            && let Some(ui) = identifier.strip_prefix(UI_PREFIX).filter(|ui| !ui.starts_with('@'))
+        {
+            let _ = h.app.emit_to("main", "satchel://notification-click", ui);
+        }
         return;
     };
     let command = match action.as_str() {

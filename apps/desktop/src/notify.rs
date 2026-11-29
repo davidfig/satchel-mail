@@ -3,7 +3,29 @@
 //! goes through the User Notifications framework (`mac_alerts`); elsewhere
 //! (other platforms, a bare dev binary) through the notification plugin.
 
+use tauri::{Emitter, Manager};
 use tauri_plugin_notification::{NotificationExt, PermissionState};
+
+/// Sends clicks on the plugin's notifications to the UI, as the macOS path
+/// does (`satchel://notification-click` with the UI's id). Call once, during
+/// setup: the plugin only reports clicks on notifications shown after a
+/// handler exists. Windows reports a click only while the toast is on screen,
+/// not from the Action Center.
+pub fn listen_for_clicks(app: &tauri::AppHandle) {
+    let app = app.clone();
+    let _ = app.clone().notification().on_action(move |a| {
+        let Some(id) = a.notification().map(|n| n.id()).filter(|&id| id > 0) else { return };
+        if a.action_id() != "tap" {
+            return;
+        }
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        let _ = app.emit_to("main", "satchel://notification-click", id.to_string());
+    });
+}
 
 /// Whether calendar alerts are scheduled with the OS here, so the UI
 /// doesn't show its own notifications for them (0057).
@@ -31,14 +53,20 @@ pub async fn can_notify(app: tauri::AppHandle, ask: bool) -> bool {
     }
 }
 
-/// Shows a notification now.
+/// Shows a notification now. Clicking it sends `id` back to the UI as
+/// `satchel://notification-click`, so it can show what it was about.
 #[tauri::command]
-pub fn notify(app: tauri::AppHandle, title: String, body: String) {
+pub fn notify(app: tauri::AppHandle, title: String, body: String, id: Option<String>) {
     #[cfg(target_os = "macos")]
     if crate::mac_alerts::available() {
-        return crate::mac_alerts::notify(&title, &body);
+        return crate::mac_alerts::notify(&title, &body, id.as_deref());
     }
-    if let Err(e) = app.notification().builder().title(title).body(body).show() {
+    let mut builder = app.notification().builder().title(title).body(body);
+    // The plugin numbers notifications; the UI's ids are counters, so they fit.
+    if let Some(id) = id.and_then(|id| id.parse::<i32>().ok()) {
+        builder = builder.id(id);
+    }
+    if let Err(e) = builder.show() {
         tracing::warn!("notification: {e}");
     }
 }

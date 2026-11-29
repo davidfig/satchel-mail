@@ -296,6 +296,8 @@ fn main() {
             if mac_alerts::available() {
                 mac_alerts::start(app.handle(), engine.clone());
             }
+            // Everywhere else notifications go through the plugin.
+            notify::listen_for_clicks(app.handle());
             let badge_engine = engine.clone();
             app.manage(AppState { engine, _lock: lock });
             // Built here, not from the config, so we can catch popups. WebKit
