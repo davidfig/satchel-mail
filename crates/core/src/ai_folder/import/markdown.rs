@@ -5,6 +5,21 @@ use super::*;
 pub(crate) fn from_markdown(store: &Store, text: &str) -> Result<DroppedProposal> {
     let (fm, body) = parse(text)?;
     let body = body.trim().to_string();
+    let why = fm.str("why").or(fm.str("rationale")).unwrap_or_default().to_string();
+    if let Some(id) = fm.str("withdraw") {
+        if fm.str("action").is_some() || fm.str("replaces").is_some() {
+            bail!("`withdraw:` takes back a proposal; to change one, give `action:` and `replaces:` instead");
+        }
+        return Ok(DroppedProposal {
+            agent_token: fm.str("agent_token").map(str::to_string),
+            agent: fm.str("agent").map(str::to_string),
+            action: None,
+            rationale: why,
+            source_thread_ids: vec![],
+            replaces: None,
+            withdraw: Some(id.to_string()),
+        });
+    }
     let action_name = fm.str("action").ok_or_else(|| anyhow!("missing `action:`"))?.to_lowercase().replace('-', "_");
     let threads: Vec<String> = fm.list("thread").into_iter().chain(fm.list("threads")).collect();
     let messages = || -> Result<Vec<String>> {
@@ -120,13 +135,14 @@ pub(crate) fn from_markdown(store: &Store, text: &str) -> Result<DroppedProposal
             "unknown action {other:?}; use reply, draft, archive, move, labels, mark_read, mark_unread, flag, unflag, create_event, update_event, cancel_event, respond_to_invite, save_contact or merge_contacts"
         ),
     };
-    let why = fm.str("why").or(fm.str("rationale")).unwrap_or_default().to_string();
     Ok(DroppedProposal {
         agent_token: fm.str("agent_token").map(str::to_string),
         agent: fm.str("agent").map(str::to_string),
-        action,
+        action: Some(action),
         rationale: why,
         source_thread_ids: threads,
+        replaces: fm.str("replaces").map(str::to_string),
+        withdraw: None,
     })
 }
 

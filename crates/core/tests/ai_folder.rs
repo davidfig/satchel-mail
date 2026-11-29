@@ -302,3 +302,53 @@ async fn history_lists_every_message_by_month() {
     assert!(!history.join(format!("{month}.jsonl")).exists());
     assert_eq!(rows().len(), 3);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn folder_files_replace_and_withdraw_waiting_proposals() {
+    let (engine, _fake, account, dir) = setup().await;
+    let invoice = engine.store().message_id_by_remote(&account, "r3").unwrap().unwrap();
+    let thread = engine.store().thread_of(&invoice).unwrap().unwrap();
+    let processed = |name: &str| std::fs::read_to_string(dir.path().join("mirror/proposals/processed").join(name)).unwrap();
+    let status = |id: &str| {
+        let (engine, cmd) = (engine.clone(), Command::GetProposal { proposal_id: id.into() });
+        async move { serde_json::from_value::<Proposal>(engine.handle(&Caller::User, cmd).await.unwrap()).unwrap().status }
+    };
+
+    let done = drop_proposal(&engine, &dir, "flag.md", &format!("---\naction: flag\nthreads: [{thread}]\nwhy: Due soon\n---\n")).await;
+    let first = field(&done, "proposal").unwrap().to_string();
+
+    // A whole new proposal with `replaces:`; the old file says what replaced it.
+    let done = drop_proposal(&engine, &dir, "archive.md", &format!("---\naction: archive\nthreads: [{thread}]\nreplaces: {first}\nwhy: Paid\n---\n")).await;
+    assert_eq!(field(&done, "status"), Some("pending"), "{done}");
+    let second = field(&done, "proposal").unwrap().to_string();
+    assert_ne!(second, first);
+    assert_eq!(status(&first).await, ProposalStatus::Withdrawn);
+    let old = processed("flag.md");
+    assert_eq!(field(&old, "status"), Some("withdrawn"), "{old}");
+    assert!(field(&old, "error").unwrap().contains(&format!("Replaced by proposal {second}")), "{old}");
+
+    // `withdraw:` takes one back; the request's own file reports it.
+    let done = drop_proposal(&engine, &dir, "undo.md", &format!("---\nwithdraw: {second}\n---\n")).await;
+    assert_eq!(field(&done, "status"), Some("withdrawn"), "{done}");
+    assert_eq!(field(&done, "proposal"), Some(second.as_str()));
+    assert_eq!(status(&second).await, ProposalStatus::Withdrawn);
+    assert_eq!(field(&processed("archive.md"), "status"), Some("withdrawn"));
+    // The proposal still points at the file it was made from.
+    assert_eq!(engine.store().proposal_file(&second).unwrap().as_deref(), Some("archive.md"));
+
+    // Too late once decided, and unknown ids are errors.
+    let done = drop_proposal(&engine, &dir, "again.md", &format!("---\nwithdraw: {second}\n---\n")).await;
+    assert_eq!(field(&done, "status"), Some("error"), "{done}");
+    assert!(field(&done, "error").unwrap().contains("already withdrawn"), "{done}");
+    let done = drop_proposal(&engine, &dir, "nope.md", "---\nwithdraw: no-such-id\n---\n").await;
+    assert_eq!(field(&done, "status"), Some("error"), "{done}");
+    let done = drop_proposal(&engine, &dir, "both.md", &format!("---\naction: archive\nthreads: [{thread}]\nwithdraw: {second}\n---\n")).await;
+    assert!(field(&done, "error").unwrap().contains("replaces"), "{done}");
+
+    // Deleting a processed file changes nothing.
+    let done = drop_proposal(&engine, &dir, "keep.md", &format!("---\naction: flag\nthreads: [{thread}]\n---\n")).await;
+    let kept = field(&done, "proposal").unwrap().to_string();
+    std::fs::remove_file(dir.path().join("mirror/proposals/processed/keep.md")).unwrap();
+    engine.ingest_dropped_proposals().await;
+    assert_eq!(status(&kept).await, ProposalStatus::Pending);
+}

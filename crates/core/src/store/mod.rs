@@ -176,6 +176,7 @@ pub fn proposal_status_str(s: ProposalStatus) -> &'static str {
         ProposalStatus::Rejected => "rejected",
         ProposalStatus::Stale => "stale",
         ProposalStatus::Failed => "failed",
+        ProposalStatus::Withdrawn => "withdrawn",
     }
 }
 
@@ -186,6 +187,7 @@ fn parse_proposal_status(s: &str) -> ProposalStatus {
         "rejected" => ProposalStatus::Rejected,
         "stale" => ProposalStatus::Stale,
         "failed" => ProposalStatus::Failed,
+        "withdrawn" => ProposalStatus::Withdrawn,
         _ => ProposalStatus::Pending,
     }
 }

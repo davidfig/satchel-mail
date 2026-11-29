@@ -328,7 +328,20 @@ impl Engine {
                 let Caller::Agent(agent) = caller else {
                     return Err(invalid("proposals come from agents; act directly instead"));
                 };
-                ok(self.create_proposal(agent, action, rationale, source_thread_ids)?)
+                ok(self.create_proposal(agent, action, rationale, source_thread_ids, None)?)
+            }
+            Command::ReplaceProposal { proposal_id, action, rationale, source_thread_ids } => {
+                let Caller::Agent(agent) = caller else {
+                    return Err(invalid("only the agent that made a proposal can replace it; edit it when approving instead"));
+                };
+                ok(self.replace_proposal(agent, &proposal_id, action, rationale, source_thread_ids)?)
+            }
+            Command::WithdrawProposal { proposal_id } => {
+                let Caller::Agent(agent) = caller else {
+                    return Err(invalid("only the agent that made a proposal can withdraw it; reject it instead"));
+                };
+                self.withdraw_proposal(agent, &proposal_id)?;
+                ok(json!({ "ok": true }))
             }
             Command::ApproveProposal { proposal_id, edited } => {
                 self.require_user(caller)?;

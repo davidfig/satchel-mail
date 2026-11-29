@@ -3,7 +3,9 @@
 //! Agents propose changes by writing a Markdown file with a front matter
 //! header (or a JSON file in the API's shape). The engine ingests each file
 //! as a proposal and moves it to `proposals/processed/`, where its `status:`
-//! is kept up to date as the user decides.
+//! is kept up to date as the user decides. A file can also replace
+//! (`replaces:`) or withdraw (`withdraw:`) one of the folder agent's
+//! proposals that is still waiting.
 
 mod front_matter;
 mod ingest;
@@ -42,11 +44,21 @@ pub struct DroppedProposal {
     /// A self-declared name ("Claude"), shown in Review but not trusted.
     #[serde(default)]
     pub agent: Option<String>,
-    pub action: ProposalAction,
+    /// What to propose. Absent only in a file that withdraws a proposal.
+    #[serde(default)]
+    pub action: Option<ProposalAction>,
     #[serde(default)]
     pub rationale: String,
     #[serde(default)]
     pub source_thread_ids: Vec<String>,
+    /// A waiting proposal of the folder agent's that this one takes the
+    /// place of; it is withdrawn (0084).
+    #[serde(default)]
+    pub replaces: Option<String>,
+    /// A waiting proposal of the folder agent's to take back. A file with
+    /// this proposes nothing.
+    #[serde(default)]
+    pub withdraw: Option<String>,
 }
 
 pub fn pending(settings: &MirrorSettings) -> Vec<PathBuf> {
@@ -202,6 +214,7 @@ pub(crate) fn status_word(p: &Proposal, edited: bool) -> &'static str {
         ProposalStatus::Rejected => "rejected",
         ProposalStatus::Stale => "stale",
         ProposalStatus::Failed => "failed",
+        ProposalStatus::Withdrawn => "withdrawn",
     }
 }
 
@@ -216,12 +229,12 @@ pub(crate) fn status_fields(p: &Proposal, edited: bool) -> Vec<(&'static str, Op
     ]
 }
 
-/// Why a proposal went stale or failed, which Satchel wrote. The user's
+/// Why a proposal went stale, failed or was withdrawn, which Satchel wrote. The user's
 /// review note is never copied into the folder: `processed/` is shared with
 /// every agent, so a note there could have been written by any of them.
 fn satchel_reason(p: &Proposal) -> Option<String> {
     match p.status {
-        ProposalStatus::Stale | ProposalStatus::Failed => p.review_note.clone(),
+        ProposalStatus::Stale | ProposalStatus::Failed | ProposalStatus::Withdrawn => p.review_note.clone(),
         _ => None,
     }
 }

@@ -35,6 +35,8 @@ pub enum ProposalStatus {
     /// Target changed since the proposal was made; needs re-review.
     Stale,
     Failed,
+    /// The agent took it back, or replaced it with a newer proposal.
+    Withdrawn,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -157,6 +157,12 @@ pub enum Command {
     GetProposal { proposal_id: Id },
     /// Agent scope: submit a proposal.
     CreateProposal { action: ProposalAction, rationale: String, source_thread_ids: Vec<Id> },
+    /// Agent scope: a new proposal in place of one of the agent's own that
+    /// is still waiting; the old one is withdrawn. Returns the new proposal.
+    ReplaceProposal { proposal_id: Id, action: ProposalAction, rationale: String, source_thread_ids: Vec<Id> },
+    /// Agent scope: take back one of the agent's own proposals that is
+    /// still waiting.
+    WithdrawProposal { proposal_id: Id },
     /// User scope. `edited` replaces the action before applying.
     ApproveProposal { proposal_id: Id, edited: Option<ProposalAction> },
     RejectProposal { proposal_id: Id, note: Option<String> },
@@ -224,6 +230,8 @@ impl Command {
                 | Command::GetContact { .. }
                 | Command::ListAddressBooks
                 | Command::CreateProposal { .. }
+                | Command::ReplaceProposal { .. }
+                | Command::WithdrawProposal { .. }
                 | Command::GetProposal { .. }
                 | Command::ListProposals { .. }
                 | Command::Info

@@ -194,6 +194,19 @@ impl Store {
         })
     }
 
+    /// Mark a proposal withdrawn if it's still waiting (pending or stale).
+    /// False if it was decided first, so a withdrawal never overwrites an
+    /// approval that raced it.
+    pub fn withdraw_proposal(&self, id: &str, note: &str) -> Result<bool> {
+        self.w(|c| {
+            let n = c.execute(
+                "UPDATE proposals SET status='withdrawn', review_note=?, decided_at=? WHERE id=? AND status IN ('pending','stale')",
+                params![note, now_ms(), id],
+            )?;
+            Ok(n == 1)
+        })
+    }
+
     pub fn proposals_since(&self, agent_id: &str, since: DateTime<Utc>) -> Result<u32> {
         self.r(|c| {
             Ok(c.query_row(

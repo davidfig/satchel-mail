@@ -64,7 +64,7 @@ fn after_a_restart_only_current_person_files_count_as_edits() {
     // Removing a labeled address keeps the other's label.
     let edited = file.replace("emails: [\"bob@x.test\",\"old@x.test\"]", "emails: [\"bob@x.test\"]");
     let d = read_person(&store, &edited, None).unwrap().expect("an edit");
-    let ProposalAction::SaveContact { contact } = d.action else { panic!() };
+    let Some(ProposalAction::SaveContact { contact }) = d.action else { panic!() };
     assert_eq!(contact.fields.emails, vec![ContactEmail { email: "bob@x.test".into(), label: Some("work".into()) }]);
 
     // The contact moved on since: an unremembered file is just out of date.
@@ -74,6 +74,6 @@ fn after_a_restart_only_current_person_files_count_as_edits() {
     assert!(read_person(&store, &edited, None).unwrap().is_none());
     // Remembered, the same edit applies on top of the newer contact.
     let d = read_person(&store, &edited, Some(&file)).unwrap().expect("an edit");
-    let ProposalAction::SaveContact { contact } = d.action else { panic!() };
+    let Some(ProposalAction::SaveContact { contact }) = d.action else { panic!() };
     assert_eq!((contact.fields.emails.len(), contact.fields.title.as_str()), (1, "Chef"));
 }

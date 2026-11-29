@@ -18,7 +18,7 @@ export type ProposalAction =
   /** The first contact is kept; the others are merged into it. */
   | { type: 'merge_contacts'; contact_ids: Id[] };
 
-export type ProposalStatus = 'pending' | 'approved' | 'applied' | 'rejected' | 'stale' | 'failed';
+export type ProposalStatus = 'pending' | 'approved' | 'applied' | 'rejected' | 'stale' | 'failed' | 'withdrawn';
 
 export interface Proposal {
   id: Id;
