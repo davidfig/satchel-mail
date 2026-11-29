@@ -194,15 +194,31 @@ pub fn dkim_aligned(signing_domain: &str, from_domain: &str) -> bool {
 /// for trust decisions (remote images, sender rules). Pass only the topmost
 /// header: the one the user's own server added last.
 pub fn auth_verified(auth_results: &str, from_domain: &str, trusted: &AuthServers) -> bool {
-    if !trusted.matches(authserv_id(auth_results).as_deref()) {
-        return false;
-    }
+    auth_block_verified(&[auth_results], from_domain, trusted)
+}
+
+/// [`auth_verified`] over the receiving server's run of headers (see
+/// `Parsed::auth_results`), for servers like iCloud that write one header per
+/// check. The run counts from the top while each header's authserv-id is
+/// trusted and not seen before: a server writes each id once, so a repeat
+/// (or an untrusted id) is where the sender's own headers begin. Results
+/// from the counted headers are read together.
+pub fn auth_block_verified<S: AsRef<str>>(headers: &[S], from_domain: &str, trusted: &AuthServers) -> bool {
     let from = from_domain.trim().trim_end_matches('.').to_ascii_lowercase();
     if from.is_empty() {
         return false;
     }
+    let mut seen = vec![];
+    let mut results = vec![];
+    for h in headers {
+        let id = authserv_id(h.as_ref());
+        if !trusted.matches(id.as_deref()) || seen.contains(&id) {
+            break;
+        }
+        results.extend(parse_auth_results(h.as_ref()));
+        seen.push(id);
+    }
     let aligned = |d: &str| dkim_aligned(d, &from);
-    let results = parse_auth_results(auth_results);
     if results.iter().any(|r| r.method == "dmarc" && r.result == "fail") {
         return false;
     }
@@ -210,6 +226,20 @@ pub fn auth_verified(auth_results: &str, from_domain: &str, trusted: &AuthServer
         ("dmarc", "pass") => r.prop("header.from").is_none_or(|d| d.trim_start_matches('@') == from),
         ("dkim", "pass") => r.prop("header.d").or_else(|| r.prop("header.i").map(|i| i.rsplit('@').next().unwrap_or(i))).is_some_and(aligned),
         _ => false,
+    })
+}
+
+/// [`auth_failure`] over the receiving server's run of headers. The topmost
+/// header is read as before; a DMARC failure in any header of the run also
+/// counts (iCloud's DMARC verdict may sit below its DKIM one). Headers below
+/// the top can only add a failure, never clear one, so a header the sender
+/// wrote can't hide a warning.
+pub fn auth_block_failure<S: AsRef<str>>(headers: &[S]) -> Option<String> {
+    let (top, rest) = headers.split_first()?;
+    auth_failure(top.as_ref()).or_else(|| {
+        rest.iter()
+            .any(|h| parse_auth_results(h.as_ref()).iter().any(|r| r.method == "dmarc" && r.result == "fail"))
+            .then(|| "failed DMARC".to_string())
     })
 }
 
@@ -273,7 +303,7 @@ mod tests {
     #[test]
     fn trusted_servers() {
         let google = AuthServers { ids: vec!["mx.google.com".into()], no_id: false };
-        let ms = AuthServers { ids: vec!["*.protection.outlook.com".into(), "outlook.com".into()], no_id: true };
+        let ms = AuthServers { ids: vec!["*.protection.outlook.com".into(), "outlook.com".into(), "mx.microsoft.com".into()], no_id: true };
         let pass = "dkim=pass header.d=bank.test; dmarc=pass header.from=bank.test";
         assert!(auth_verified(&format!("mx.google.com; {pass}"), "bank.test", &google));
         assert!(auth_verified(&format!("MX.Google.COM; {pass}"), "bank.test", &google));
@@ -285,10 +315,57 @@ mod tests {
         // Wildcards match subdomains only; Microsoft's header has no id.
         assert!(auth_verified(&format!("spf=pass (sender IP is 1.2.3.4) smtp.mailfrom=bank.test; {pass}"), "bank.test", &ms));
         assert!(auth_verified(&format!("eur01.prod.protection.outlook.com; {pass}"), "bank.test", &ms));
+        // Outlook.com's current form, with a version after the id.
+        assert!(auth_verified(&format!("mx.microsoft.com 1; spf=pass (sender IP is 1.2.3.4) smtp.mailfrom=bank.test; {pass}"), "bank.test", &ms));
         assert!(!auth_verified(&format!("protection.outlook.com; {pass}"), "bank.test", &ms));
         assert!(!auth_verified(&format!("protection.outlook.com.evil.test; {pass}"), "bank.test", &ms));
         // A Microsoft-form header's first result is read, so its failures warn.
         assert!(auth_failure("spf=fail (sender IP is 1.2.3.4) smtp.mailfrom=bank.test; dkim=none (message not signed) header.d=none").is_some());
+    }
+
+    fn icloud() -> AuthServers {
+        AuthServers { ids: vec!["*.icloud.com".into(), "*.me.com".into()], no_id: false }
+    }
+
+    #[test]
+    fn icloud_writes_one_header_per_check() {
+        // iCloud's layout: its per-check headers, then its own Received line.
+        let raw = b"Authentication-Results: bimi.icloud.com; bimi=skipped reason=\"insufficient dmarc\"\r\n\
+            Authentication-Results: dmarc.icloud.com; dmarc=pass header.from=bank.test\r\n\
+            Authentication-Results: dkim-verifier.icloud.com; dkim=pass header.d=bank.test\r\n\
+            Authentication-Results: spf.icloud.com; spf=pass smtp.mailfrom=bank.test\r\n\
+            Received: from mail.bank.test by mx01.mail.icloud.com\r\n\
+            Authentication-Results: dmarc.icloud.com; dmarc=pass header.from=other.test\r\n\
+            From: a@bank.test\r\nSubject: x\r\n\r\nhi\r\n";
+        let run = crate::parse(raw).unwrap().auth_results;
+        assert_eq!(run.len(), 4, "{run:?}");
+        assert!(auth_block_verified(&run, "bank.test", &icloud()));
+        // The topmost header alone (BIMI) never verified anything.
+        assert!(!auth_verified(&run[0], "bank.test", &icloud()));
+        // A DMARC failure lower in the run vetoes a DKIM pass and warns.
+        let failed = ["dkim-verifier.icloud.com; dkim=pass header.d=bank.test", "dmarc.icloud.com; dmarc=fail header.from=bank.test"];
+        assert!(!auth_block_verified(&failed, "bank.test", &icloud()));
+        assert_eq!(auth_block_failure(&failed).as_deref(), Some("failed DMARC"));
+    }
+
+    #[test]
+    fn the_run_stops_where_the_senders_headers_begin() {
+        let google = AuthServers { ids: vec!["mx.google.com".into()], no_id: false };
+        // A forged copy right below the real one repeats its id, so it's left out.
+        let forged = ["mx.google.com; spf=fail smtp.mailfrom=bank.test; dkim=none", "mx.google.com; dkim=pass header.d=bank.test; dmarc=pass header.from=bank.test"];
+        assert!(!auth_block_verified(&forged, "bank.test", &google));
+        assert!(auth_block_failure(&forged).is_some());
+        // So is one with an id the account doesn't trust, and anything after it.
+        let other = ["dkim-verifier.icloud.com; dkim=none", "evil.test; dmarc=pass header.from=bank.test", "dmarc.icloud.com; dmarc=pass header.from=bank.test"];
+        assert!(!auth_block_verified(&other, "bank.test", &icloud()));
+        // Microsoft's id-less form can't repeat either.
+        let ms = AuthServers { ids: vec!["mx.microsoft.com".into()], no_id: true };
+        let twice = ["spf=none; dkim=none", "dmarc=pass header.from=bank.test"];
+        assert!(!auth_block_verified(&twice, "bank.test", &ms));
+        // Lower headers can add a failure but never clear the top one's.
+        let hide = ["mx.google.com; spf=fail smtp.mailfrom=bank.test; dkim=none", "x.test; dkim=pass header.d=bank.test"];
+        assert!(auth_block_failure(&hide).unwrap().contains("SPF"));
+        assert!(auth_block_failure::<&str>(&[]).is_none());
     }
 
     #[test]
@@ -298,8 +375,9 @@ mod tests {
             Received: from evil.test\r\n\
             Authentication-Results: mx.google.com; dkim=pass header.d=bank.test; dmarc=pass header.from=bank.test\r\n\
             From: a@bank.test\r\nSubject: x\r\n\r\nhi\r\n";
-        let top = crate::parse(raw).unwrap().auth_results.unwrap();
-        assert!(top.contains("dmarc=none"), "{top}");
-        assert!(!auth_verified(&top, "bank.test", &AuthServers { ids: vec!["mx.google.com".into()], no_id: false }));
+        let run = crate::parse(raw).unwrap().auth_results;
+        assert_eq!(run.len(), 1, "{run:?}");
+        assert!(run[0].contains("dmarc=none"), "{run:?}");
+        assert!(!auth_block_verified(&run, "bank.test", &AuthServers { ids: vec!["mx.google.com".into()], no_id: false }));
     }
 }

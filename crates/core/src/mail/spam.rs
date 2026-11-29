@@ -43,7 +43,7 @@ impl Correspondents {
 /// checks. Weaker than `sender_verified`: no results at all also pass, and
 /// any server's header counts, since a failure never grants trust.
 pub(crate) fn not_forged(p: &satchel_mime::Parsed) -> bool {
-    p.auth_results.as_deref().and_then(satchel_mime::auth_failure).is_none()
+    satchel_mime::auth_block_failure(&p.auth_results).is_none()
 }
 
 fn norm_name(n: &str) -> String {
@@ -301,7 +301,7 @@ impl Engine {
                 warn(&mut out, WarningKind::Impersonation, format!("\"{}\" usually writes from {real}, but this came from {from_email}.", name.trim()));
             }
         }
-        let auth_failure = p.auth_results.as_deref().and_then(satchel_mime::auth_failure);
+        let auth_failure = satchel_mime::auth_block_failure(&p.auth_results);
         if let Some(why) = &auth_failure {
             let domain = if from_domain.is_empty() { "the sender".to_string() } else { from_domain.clone() };
             warn(&mut out, WarningKind::AuthFailed, format!("This message {why}, so it may not really be from {domain}."));
