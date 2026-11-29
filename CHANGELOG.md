@@ -11,6 +11,13 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.23 (2026-11-29)
+
+- Newsletters and other mail in Outlook.com and Hotmail accounts no longer get "This might be a scam" link warnings when the sender is genuine. Outlook.com changed how it marks verified mail, and Satchel now recognizes the new form, so images from senders you allow load again too.
+- Mail in iCloud accounts is recognized as verified more often: Satchel now reads all of the sender checks iCloud records, not just the first.
+- Clicking a new-mail notification in the desktop app opens that message.
+- AI agents can now replace or take back a proposal that's still waiting for your review, instead of piling a new one on top.
+
 ## 0.1.22 (2026-11-28)
 
 - Marking a conversation as unread marks only the latest message someone else sent, not the whole conversation, so your own replies stay read.
