@@ -33,11 +33,12 @@ apps update themselves from
 Fastmail, iCloud and any IMAP or JMAP server work fully. Two providers are
 still waiting on a review:
 
-- **Gmail:** `https://mail.google.com/` is a restricted scope, so until Google
-  verifies the app only listed test users can sign in with Google. Verification
-  needs a demo video of the sign-in and of how each scope is used, and a yearly
+- **Gmail:** sign-in with Google works, but `https://mail.google.com/` is a
+  restricted scope, so until Google verifies the app the consent screen warns
+  that it's unverified, and Google caps it at 100 users. Verification needs a
+  demo video of the sign-in and of how each scope is used, and a yearly
   independent security assessment (CASA). See [docs/OAUTH.md](docs/OAUTH.md).
-  Everyone else can add Gmail as an IMAP/SMTP account with a
+  Once the cap is reached, you can add Gmail as an IMAP/SMTP account with a
   [Google app password](https://myaccount.google.com/apppasswords) (mail only;
   Google Calendar and Contacts need the Google sign-in).
 - **Microsoft 365 and Outlook:** sign-in works, but the consent screen says

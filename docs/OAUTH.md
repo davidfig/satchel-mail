@@ -27,9 +27,16 @@ The contacts scope was added later (decision 0026). Accounts signed in before
 that keep working; their contacts don't sync, and Settings → Accounts offers
 "Reconnect to sync contacts", which signs in again and updates the account.
 
-`https://mail.google.com/` is a **restricted** scope. While the app is in
-"Testing", up to 100 listed test users can sign in, and their sign-ins expire
-after 7 days. Public distribution needs Google's OAuth verification (0060).
+`https://mail.google.com/` is a **restricted** scope. The app is **published
+to production** (November 2026) with the scopes above declared under Data
+access, but not yet verified: people see the unverified-app warning at
+sign-in, and no more than 100 users can sign in. Lifting the cap needs
+Google's OAuth verification (0060).
+
+Don't move it back to "Testing": there, sign-ins with these scopes expire
+after 7 days and every account has to sign in again. Tokens issued while the
+app was in Testing still expire on that schedule; reconnecting the account
+(Settings → Accounts) replaces them.
 
 ### Getting verified
 
