@@ -160,9 +160,16 @@ impl CalendarProvider for CalDavProvider {
         Ok(())
     }
 
-    async fn apply(&self, _ctx: &SyncCtx, op: &CalendarOp) -> Result<ApplyOutcome> {
+    async fn apply(&self, ctx: &SyncCtx, op: &CalendarOp) -> Result<ApplyOutcome> {
         let mut out = ApplyOutcome::default();
         match op {
+            // The event as stored, whose alarm now carries ACKNOWLEDGED or
+            // X-SATCHEL-SNOOZE (0086). Only VALARMs changed, so a server that
+            // schedules doesn't send anything to attendees (RFC 6638 §3.2.10).
+            CalendarOp::Alert { calendar_remote_id, event_remote_id, etag, ics, .. } => {
+                let put = CalendarOp::Put { calendar_remote_id: calendar_remote_id.clone(), event_remote_id: Some(event_remote_id.clone()), etag: etag.clone(), uid: String::new(), ics: ics.clone() };
+                return self.apply(ctx, &put).await;
+            }
             CalendarOp::Put { calendar_remote_id, event_remote_id, etag, uid, ics } => {
                 let href = match event_remote_id {
                     Some(h) => h.clone(),

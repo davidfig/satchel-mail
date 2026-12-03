@@ -196,6 +196,23 @@ impl Store {
         })
     }
 
+    /// The server's new version tag after a write that isn't an edit.
+    pub fn set_event_etag(&self, id: &str, etag: &str) -> Result<()> {
+        self.w(|c| {
+            c.execute("UPDATE events SET etag=? WHERE id=?", params![etag, id])?;
+            Ok(())
+        })
+    }
+
+    /// Replace an event's iCalendar where only its alarms' shared state
+    /// changed (0086): nothing to push as an edit, so it isn't marked pending.
+    pub fn set_event_alarms(&self, id: &str, ics: &str) -> Result<()> {
+        self.w(|c| {
+            c.execute("UPDATE events SET ics=?, version=version+1 WHERE id=?", params![ics, id])?;
+            Ok(())
+        })
+    }
+
     pub fn update_event_ics(&self, id: &str, ics: &str, title: &str, location: &str, range: (DateTime<Utc>, DateTime<Utc>), recurring: bool) -> Result<()> {
         self.w(|c| {
             c.execute(

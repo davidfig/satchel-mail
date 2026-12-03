@@ -1,6 +1,6 @@
 # 0056. Calendar alerts: VALARMs in the stored event, fired by the core
 
-- **Status:** Accepted
+- **Status:** Accepted; sharing dismissals between devices superseded by 0086
 - **Date:** 2026-10-30
 
 ## Context

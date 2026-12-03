@@ -283,6 +283,43 @@ impl GraphCalendarProvider {
         Ok(())
     }
 
+    /// Alerts showing here that were dismissed or snoozed in Outlook or on
+    /// another device (0086). Outlook lists the reminders still to be dealt
+    /// with: one that's gone was dismissed, one that fires later was snoozed.
+    /// Only alerts already showing are checked, so a reminder Outlook leaves
+    /// out never stops one from going off.
+    async fn learn_reminders(&self, ctx: &SyncCtx) -> Result<()> {
+        let showing: Vec<_> = ctx.showing_alerts()?.into_iter().filter(|a| !a.event_remote_id.starts_with("local:")).collect();
+        let (Some(from), Some(to)) = (showing.iter().map(|a| a.occurrence_start).min(), showing.iter().map(|a| a.occurrence_end).max()) else { return Ok(()) };
+        let t = |d: DateTime<Utc>| d.format("%Y-%m-%dT%H:%M:%S");
+        let mut url = format!("{ME}/reminderView(startDateTime='{}',endDateTime='{}')", t(from - Duration::hours(1)), t(to + Duration::hours(1)));
+        let mut reminders = vec![];
+        loop {
+            let v = self.get(&url, "list reminders").await?;
+            reminders.extend(v["value"].as_array().cloned().unwrap_or_default());
+            match v["@odata.nextLink"].as_str() {
+                Some(n) => url = graph_link(n)?,
+                None => break,
+            }
+        }
+        for a in showing {
+            // A series' reminder may name the series rather than the occurrence.
+            let found = reminders.iter().find(|r| {
+                r["eventId"].as_str() == Some(a.event_remote_id.as_str())
+                    || (graph_time(&r["eventStartTime"]) == Some(a.occurrence_start) && r["eventSubject"].as_str().unwrap_or("(no title)") == a.title)
+            });
+            let state = match found.map(|r| graph_time(&r["reminderFireTime"])) {
+                None => satchel_ical::AlarmState { acknowledged: Some(a.trigger), snooze: None },
+                Some(Some(fire)) if fire > a.trigger + Duration::minutes(1) => satchel_ical::AlarmState { acknowledged: None, snooze: Some((a.trigger, fire)) },
+                Some(_) => continue,
+            };
+            if ctx.learn_alarm_state(&a.event_id, a.minutes_before, state)? {
+                ctx.calendar_changed();
+            }
+        }
+        Ok(())
+    }
+
     async fn sync_calendar(&self, ctx: &SyncCtx, local: &str, cal: &str) -> Result<()> {
         let stored = ctx.store.get_calendar(local)?.and_then(|c| c.sync_token);
         let start = (Utc::now() - Duration::days(180)).format("%Y-%m-%dT00:00:00Z");
@@ -352,6 +389,9 @@ impl CalendarProvider for GraphCalendarProvider {
                 self.sync_calendar(ctx, local, &c.remote_id).await?;
             }
         }
+        if let Err(e) = self.learn_reminders(ctx).await {
+            warn!("reading Outlook's reminders: {e:#}");
+        }
         Ok(())
     }
 
@@ -401,6 +441,21 @@ impl CalendarProvider for GraphCalendarProvider {
                         out.event_etag = v["changeKey"].as_str().map(String::from);
                     }
                 }
+            }
+            // Outlook's own reminder dismiss and snooze (0086): its apps stop
+            // reminding too, and other devices see it in `reminderView`.
+            CalendarOp::Alert { event_remote_id, snoozed_until, .. } => {
+                let id = crate::net::enc(event_remote_id);
+                let (action, body) = match snoozed_until {
+                    Some(u) => ("snoozeReminder", json!({ "newReminderTime": { "dateTime": u.format("%Y-%m-%dT%H:%M:%S").to_string(), "timeZone": "UTC" } })),
+                    None => ("dismissReminder", json!({})),
+                };
+                self.api.send(|h, t| with_prefs(h.post(format!("{ME}/events/{id}/{action}"))).bearer_auth(t).json(&body), "share alert").await?;
+                // The event's changeKey moves with its reminder; keep it, or the
+                // next edit would look like a change made in Outlook.
+                let v = self.get(&format!("{ME}/events/{id}?$select=changeKey"), "get event").await?;
+                out.event_remote_id = Some(event_remote_id.clone());
+                out.event_etag = v["changeKey"].as_str().map(String::from);
             }
             // Deleting as an attendee only removes our copy; Graph sends a
             // response only through accept/decline, so `notify` needs nothing here.

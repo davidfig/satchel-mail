@@ -148,6 +148,12 @@ pub enum CalendarOp {
     Put { calendar_remote_id: String, event_remote_id: Option<String>, etag: Option<String>, uid: String, ics: String },
     /// `notify: false` removes an invitation silently: no decline goes to the organizer.
     Delete { calendar_remote_id: String, event_remote_id: String, etag: Option<String>, notify: bool },
+    /// Share that an alert was dismissed (`snoozed_until: None`) or snoozed
+    /// with the account's other devices (0086). `ics` is the stored event,
+    /// whose alarm `minutes_before` the start already carries the new
+    /// [`satchel_ical::AlarmState`]; `trigger` is when that alert went off.
+    /// Never a change other people see, and never a notification.
+    Alert { calendar_remote_id: String, event_remote_id: String, etag: Option<String>, ics: String, minutes_before: i32, trigger: DateTime<Utc>, snoozed_until: Option<DateTime<Utc>> },
 }
 
 #[derive(Debug, Clone)]

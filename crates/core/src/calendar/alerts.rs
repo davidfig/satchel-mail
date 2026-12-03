@@ -5,6 +5,10 @@
 //! An alert's id is known before it goes off (see [`alert_id`]), so a host
 //! that hands upcoming alerts to the OS can act on them by id even when the
 //! core hasn't recorded them yet (the app was quit when the OS showed one).
+//!
+//! Dismissals and snoozes are shared with the account's other devices
+//! through the event itself (0086, `alert_sync.rs`): an alert dismissed or
+//! snoozed elsewhere doesn't go off here, and closes if it's showing.
 
 use std::collections::HashSet;
 
@@ -14,6 +18,7 @@ use satchel_api::*;
 
 use crate::engine::Engine;
 use crate::error::{invalid, not_found};
+use super::alert_sync::Shared;
 use crate::store::{AlertRow, AlertState, Store};
 
 /// How far back occurrences are looked at: alerts after the start, and
@@ -69,6 +74,11 @@ fn alert_times(o: &Occurrence) -> Vec<(i32, DateTime<Utc>)> {
         .collect()
 }
 
+/// When an occurrence's alert `minutes_before` its start goes off.
+pub(super) fn trigger(o: &Occurrence, minutes_before: i32) -> Option<DateTime<Utc>> {
+    alert_times(o).into_iter().find(|(m, _)| *m == minutes_before).map(|(_, at)| at)
+}
+
 fn to_api(row: &AlertRow, o: &Occurrence) -> CalendarAlert {
     CalendarAlert {
         id: row.id.clone(),
@@ -92,7 +102,7 @@ fn row(event_id: &str, o: &Occurrence, minutes: i32, due_at: DateTime<Utc>, stat
 }
 
 /// The occurrence of `event_id` that starts at `start`, as it is now.
-fn occurrence_of(store: &Store, event_id: &str, start: DateTime<Utc>) -> Result<Option<Occurrence>> {
+pub(super) fn occurrence_of(store: &Store, event_id: &str, start: DateTime<Utc>) -> Result<Option<Occurrence>> {
     let Some(ev) = store.get_event(event_id)? else { return Ok(None) };
     let around = Duration::minutes(1);
     let found = super::occurrences(store, start - around, start + around, Some(&[ev.calendar_id]))?;
@@ -115,46 +125,75 @@ impl Engine {
         let occurrences = self.visible_occurrences(now - LOOKBACK, now + LOOKAHEAD)?;
         let rows = self.store.list_alert_rows()?;
         let recorded: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        let mut shared = Shared::new(&self.store);
         let mut current = HashSet::new();
         let mut due = vec![];
         let mut next: Option<DateTime<Utc>> = None;
+        let mut soonest = |at: DateTime<Utc>| next = Some(next.map_or(at, |n: DateTime<Utc>| n.min(at)));
         for o in &occurrences {
             let Some(event_id) = o.event.id.as_deref() else { continue };
             for (minutes, at) in alert_times(o) {
-                let r = row(event_id, o, minutes, at, AlertState::Due);
+                let mut r = row(event_id, o, minutes, at, AlertState::Due);
                 current.insert(r.id.clone());
                 if at > now {
-                    next = Some(next.map_or(at, |n| n.min(at)));
-                } else if at > now - LATE && span(o).1 > now && !recorded.contains(r.id.as_str()) && self.store.insert_alert(&r)? {
-                    due.push(to_api(&r, o));
+                    soonest(at);
+                } else if at > now - LATE && span(o).1 > now && !recorded.contains(r.id.as_str()) {
+                    // Dismissed or snoozed on another device: it doesn't go off here.
+                    let st = shared.get(event_id, minutes)?;
+                    if st.dismissed(at) {
+                        r.state = AlertState::Dismissed;
+                    } else if let Some(until) = st.snoozed_until(at).filter(|u| *u > now) {
+                        (r.state, r.due_at) = (AlertState::Snoozed, until);
+                        soonest(until);
+                    }
+                    if self.store.insert_alert(&r)? && r.state == AlertState::Due {
+                        due.push(to_api(&r, o));
+                    }
                 }
             }
         }
         // Alerts whose event moved, lost the alert or went away stop showing;
         // dismissed ones stay recorded, so they can't go off again.
         let mut gone = vec![];
+        let mut closed = vec![];
         for r in &rows {
             let in_window = r.occurrence_end > now - LOOKBACK;
             if r.state != AlertState::Dismissed && in_window && !current.contains(&r.id) {
                 gone.push(r.id.clone());
                 continue;
             }
-            if r.state != AlertState::Snoozed {
+            if r.state == AlertState::Dismissed || (r.state == AlertState::Snoozed && r.due_at > now) {
+                if r.state == AlertState::Snoozed {
+                    soonest(r.due_at);
+                }
                 continue;
             }
-            if r.due_at > now {
-                next = Some(next.map_or(r.due_at, |n| n.min(r.due_at)));
-            } else if let Some(o) = occurrence_of(&self.store, &r.event_id, r.occurrence)? {
+            // Showing, or a snooze that just ended.
+            let Some(o) = occurrence_of(&self.store, &r.event_id, r.occurrence)? else {
+                gone.push(r.id.clone());
+                continue;
+            };
+            let st = match trigger(&o, r.minutes_before) {
+                Some(at) => (shared.get(&r.event_id, r.minutes_before)?, at),
+                None => (Default::default(), r.due_at),
+            };
+            if st.0.dismissed(st.1) {
+                self.store.set_alert_state(&r.id, AlertState::Dismissed, None)?;
+                closed.push(r.id.clone());
+            } else if let Some(until) = st.0.snoozed_until(st.1).filter(|u| *u > now) {
+                self.store.set_alert_state(&r.id, AlertState::Snoozed, Some(until))?;
+                closed.push(r.id.clone());
+                soonest(until);
+            } else if r.state == AlertState::Snoozed {
                 self.store.set_alert_state(&r.id, AlertState::Due, None)?;
                 due.push(to_api(&AlertRow { state: AlertState::Due, ..r.clone() }, &o));
-            } else {
-                gone.push(r.id.clone());
             }
         }
         self.store.delete_alerts(&gone)?;
         self.store.prune_alerts(now - LOOKBACK)?;
-        if !gone.is_empty() && due.is_empty() {
-            self.emit(CoreEvent::AlertsChanged { due: vec![], closed: gone });
+        closed.extend(gone);
+        if !closed.is_empty() {
+            self.emit(CoreEvent::AlertsChanged { due: vec![], closed });
         }
         Ok((due, next))
     }
@@ -170,6 +209,7 @@ impl Engine {
         let until = until.min(now + MAX_UPCOMING);
         let rows = self.store.list_alert_rows()?;
         let recorded: HashSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        let mut shared = Shared::new(&self.store);
         let mut out = vec![];
         // Occurrences whose alerts go off by `until`: they start up to the
         // longest alert after it.
@@ -177,7 +217,7 @@ impl Engine {
             let Some(event_id) = o.event.id.as_deref() else { continue };
             for (minutes, at) in alert_times(&o) {
                 let r = row(event_id, &o, minutes, at, AlertState::Due);
-                if at > now && at <= until && !recorded.contains(r.id.as_str()) {
+                if at > now && at <= until && !recorded.contains(r.id.as_str()) && !shared.get(event_id, minutes)?.dismissed(at) {
                     out.push(to_api(&r, &o));
                 }
             }
@@ -221,6 +261,7 @@ impl Engine {
             return Err(invalid("snooze for up to a week"));
         }
         self.set_alert(id, AlertState::Snoozed, Some(until))?;
+        self.share_alert(id, Some(until));
         self.alerts_changed(vec![id.to_string()]);
         Ok(())
     }
@@ -233,6 +274,9 @@ impl Engine {
             }
             None => self.store.dismiss_all_alerts()?,
         };
+        for id in &closed {
+            self.share_alert(id, None);
+        }
         self.alerts_changed(closed);
         Ok(())
     }

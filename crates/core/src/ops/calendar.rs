@@ -1,6 +1,9 @@
 //! Calendar ops: event writes and deletes.
 
+use chrono::{TimeZone, Utc};
+
 use super::*;
+use crate::provider::CalendarProvider;
 
 impl Engine {
     pub(crate) async fn run_cal_op(&self, ctx: &SyncCtx, providers: &Providers, op: &OpRow) -> Result<()> {
@@ -27,10 +30,47 @@ impl Engine {
                         .await?;
                 }
             }
+            "cal_alert" => {
+                // Sharing is best effort: a failure isn't worth a warning or a resync.
+                if let Err(e) = self.share_alert_op(ctx, cal.as_ref(), p).await {
+                    if is_transient(&e) {
+                        return Err(e);
+                    }
+                    warn!("sharing an alert failed: {e:#}");
+                }
+                return Ok(());
+            }
             other => return Err(anyhow!("unknown calendar op {other}")),
         }
         ctx.calendar_changed();
         self.mirror_wake.notify_one();
+        Ok(())
+    }
+
+    /// A `cal_alert` op: the event's alarm state as it's stored now (0086).
+    async fn share_alert_op(&self, ctx: &SyncCtx, cal: &dyn CalendarProvider, p: &Value) -> Result<()> {
+        let event_id = p["event_id"].as_str().context("event_id")?;
+        let Some(ev) = self.store.get_event(event_id)? else { return Ok(()) };
+        let Some(calendar) = self.store.get_calendar(&ev.calendar_id)? else { return Ok(()) };
+        if ev.remote_id.starts_with("local:") {
+            return Ok(());
+        }
+        let ms = |k: &str| p[k].as_i64().and_then(|t| Utc.timestamp_millis_opt(t).single());
+        let op = CalendarOp::Alert {
+            calendar_remote_id: calendar.remote_id,
+            event_remote_id: ev.remote_id.clone(),
+            etag: ev.etag.clone(),
+            ics: ev.ics.clone(),
+            minutes_before: p["minutes_before"].as_i64().and_then(|m| i32::try_from(m).ok()).context("minutes_before")?,
+            trigger: ms("trigger").context("trigger")?,
+            snoozed_until: ms("until"),
+        };
+        let out = cal.apply(ctx, &op).await?;
+        // A new etag means the server took the write; keep it so the next
+        // edit isn't refused as a conflict.
+        if let Some(etag) = &out.event_etag {
+            self.store.set_event_etag(event_id, etag)?;
+        }
         Ok(())
     }
 }

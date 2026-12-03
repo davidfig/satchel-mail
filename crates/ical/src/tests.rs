@@ -102,3 +102,30 @@ fn alarms() {
     assert!(out.contains("TRIGGER:PT0S") && out.contains("TRIGGER:PT10M") && out.contains("ACTION:EMAIL"), "{out}");
     assert_eq!(minutes(&parse(&out).events[0]), [0, -10]);
 }
+
+#[test]
+fn alarm_state_is_set_on_the_master_only() {
+    let at = |s: &str| Utc.from_utc_datetime(&NaiveDateTime::parse_from_str(s, "%Y%m%dT%H%M%S").unwrap());
+    // The override has an alarm at the same time; it isn't the master's.
+    let ics = ICS.replace("SUMMARY:Moved\r\n", "SUMMARY:Moved\r\nBEGIN:VALARM\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\n");
+    let trigger = at("20260105T135000");
+    let mut st = AlarmState::default();
+    st.snooze = Some((trigger, at("20260105T140000")));
+    let out = set_alarm_state(&ics, 10, st);
+    assert_eq!(out.matches("X-SATCHEL-SNOOZE:20260105T135000Z/20260105T140000Z").count(), 1, "{out}");
+    let p = parse(&out);
+    assert_eq!(p.events[0].alarm_states(), vec![(10, st)]);
+    assert_eq!(p.events[1].alarm_states(), vec![(10, AlarmState::default())]);
+    assert_eq!(st.snoozed_until(trigger + Duration::seconds(30)), Some(at("20260105T140000")));
+
+    // Dismissing replaces the snooze; it covers that alert and earlier ones.
+    st.dismiss(trigger);
+    let out = set_alarm_state(&out, 10, st);
+    assert!(out.contains("ACKNOWLEDGED:20260105T135000Z") && !out.contains("X-SATCHEL-SNOOZE"), "{out}");
+    let st = parse(&out).events[0].alarm_states()[0].1;
+    assert!(st.dismissed(trigger) && st.dismissed(trigger - Duration::days(7)) && !st.dismissed(trigger + Duration::days(7)));
+    // Nothing else changed.
+    assert_eq!(out.replace("ACKNOWLEDGED:20260105T135000Z\r\n", ""), crate::unfold(&ics).iter().map(|l| fold(l)).collect::<String>());
+    // No alarm that many minutes before: unchanged.
+    assert_eq!(set_alarm_state(&out, 30, AlarmState::default()), out);
+}

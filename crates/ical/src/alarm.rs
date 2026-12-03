@@ -17,13 +17,67 @@ pub enum Trigger {
     At(DateTime<Utc>),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ParsedAlarm {
     /// DISPLAY, AUDIO, EMAIL… (uppercase).
     pub action: String,
     pub trigger: Option<Trigger>,
     /// From a calendar's default reminders (see [`DEFAULT_MARK`]).
     pub default: bool,
+    /// Dismissed or snoozed on some device (0086).
+    pub state: AlarmState,
+}
+
+/// The property that holds a shared snooze: `<trigger>/<until>`, both UTC.
+pub const SNOOZE_PROP: &str = "X-SATCHEL-SNOOZE";
+
+/// What every device should know about an alarm (0086): that its alerts
+/// went off up to `acknowledged` were dismissed (RFC 9074 ACKNOWLEDGED),
+/// and that the one that went off at `snooze.0` is snoozed until `snooze.1`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AlarmState {
+    pub acknowledged: Option<DateTime<Utc>>,
+    pub snooze: Option<(DateTime<Utc>, DateTime<Utc>)>,
+}
+
+impl AlarmState {
+    pub fn is_empty(&self) -> bool {
+        self.acknowledged.is_none() && self.snooze.is_none()
+    }
+
+    /// The VALARM properties that hold it.
+    pub fn lines(&self) -> Vec<String> {
+        let mut out = vec![];
+        if let Some(t) = self.acknowledged {
+            out.push(format!("ACKNOWLEDGED:{}", fmt_utc(&t)));
+        }
+        if let Some((at, until)) = self.snooze {
+            out.push(format!("{SNOOZE_PROP}:{}/{}", fmt_utc(&at), fmt_utc(&until)));
+        }
+        out
+    }
+
+    /// The alert that went off at `trigger` was dismissed.
+    pub fn dismissed(&self, trigger: DateTime<Utc>) -> bool {
+        self.acknowledged.is_some_and(|a| a >= trigger)
+    }
+
+    /// When the alert that went off at `trigger` is snoozed until, if it is.
+    pub fn snoozed_until(&self, trigger: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.snooze.filter(|(at, _)| (*at - trigger).num_seconds().abs() < 60).map(|(_, until)| until)
+    }
+
+    /// Dismiss the alert that went off at `trigger` (and any before it).
+    pub fn dismiss(&mut self, trigger: DateTime<Utc>) {
+        self.acknowledged = Some(self.acknowledged.map_or(trigger, |a| a.max(trigger)));
+        if self.snooze.is_some_and(|(at, _)| at <= trigger + Duration::seconds(59)) {
+            self.snooze = None;
+        }
+    }
+}
+
+fn utc_basic(s: &str) -> Option<DateTime<Utc>> {
+    NaiveDateTime::parse_from_str(s.trim().strip_suffix('Z')?, "%Y%m%dT%H%M%S").ok().map(|n| Utc.from_utc_datetime(&n))
 }
 
 impl ParsedAlarm {
@@ -47,6 +101,8 @@ impl ParsedAlarm {
                     }
                 };
             }
+            "ACKNOWLEDGED" => self.state.acknowledged = parse_time(p).map(|t| t.to_utc()),
+            SNOOZE_PROP => self.state.snooze = p.value.split_once('/').and_then(|(a, b)| Some((utc_basic(a)?, utc_basic(b)?))),
             _ if format!("{}:{}", p.name, p.value.trim()).eq_ignore_ascii_case(DEFAULT_MARK) => self.default = true,
             _ => {}
         }
@@ -57,6 +113,12 @@ impl ParsedEvent {
     /// The alarms that show, as minutes before the start.
     pub fn alerts(&self) -> Vec<Alert> {
         self.alarms.iter().filter(|a| a.shows()).filter_map(|a| Some(Alert { minutes_before: self.minutes_before(a)? })).collect()
+    }
+
+    /// The shared state of each alarm that shows, by minutes before the
+    /// start (0086). Alarms at the same time share one state.
+    pub fn alarm_states(&self) -> Vec<(i32, AlarmState)> {
+        self.alarms.iter().filter(|a| a.shows()).filter_map(|a| Some((self.minutes_before(a)?, a.state))).collect()
     }
 
     /// When `a` goes off, in minutes before this event's start.
@@ -113,7 +175,7 @@ pub fn alarm_blocks(ics: &str) -> Vec<(String, bool)> {
         if upper.starts_with("BEGIN:") {
             depth += 1;
             if depth == 1 && upper == "BEGIN:VALARM" {
-                alarm = Some((String::new(), ParsedAlarm { action: String::new(), trigger: None, default: false }));
+                alarm = Some((String::new(), ParsedAlarm::default()));
             }
         }
         if let Some((text, a)) = alarm.as_mut() {
@@ -132,4 +194,83 @@ pub fn alarm_blocks(ics: &str) -> Vec<(String, bool)> {
         }
     }
     found.unwrap_or_default()
+}
+
+/// `ics` with the master's alarms that show `minutes_before` the start
+/// carrying `state` (0086). Everything else is left as it was.
+pub fn set_alarm_state(ics: &str, minutes_before: i32, state: AlarmState) -> String {
+    let parsed = parse(ics);
+    let Some(master) = parsed.events.iter().find(|e| e.recurrence_id.is_none()) else { return ics.to_string() };
+    let mut out: Vec<String> = vec![];
+    let mut event: Option<Vec<String>> = None;
+    for l in unfold(ics) {
+        let upper = l.to_ascii_uppercase();
+        match event.as_mut() {
+            None if upper == "BEGIN:VEVENT" => event = Some(vec![l]),
+            None => out.push(l),
+            Some(lines) => {
+                lines.push(l);
+                if upper == "END:VEVENT" {
+                    let lines = event.take().unwrap_or_default();
+                    out.extend(set_in_event(lines, master, minutes_before, state));
+                }
+            }
+        }
+    }
+    out.extend(event.unwrap_or_default());
+    out.iter().map(|l| fold(l)).collect()
+}
+
+/// One VEVENT's lines, with matching alarms given `state` if it's the master.
+fn set_in_event(lines: Vec<String>, master: &ParsedEvent, minutes_before: i32, state: AlarmState) -> Vec<String> {
+    let name = |l: &str| parse_line(l).map(|p| p.name).unwrap_or_default();
+    // Depth 1: the VEVENT's own properties.
+    let mut depth = 0;
+    let is_override = lines.iter().any(|l| {
+        let u = l.to_ascii_uppercase();
+        if u.starts_with("BEGIN:") {
+            depth += 1;
+        } else if u.starts_with("END:") {
+            depth -= 1;
+        }
+        depth == 1 && name(l) == "RECURRENCE-ID"
+    });
+    if is_override {
+        return lines;
+    }
+    let mut out = vec![];
+    let mut alarm: Option<Vec<String>> = None;
+    let mut depth = 0;
+    for l in lines {
+        let u = l.to_ascii_uppercase();
+        if u.starts_with("BEGIN:") {
+            depth += 1;
+            if depth == 2 && u == "BEGIN:VALARM" {
+                alarm = Some(vec![]);
+            }
+        }
+        let ending = u.starts_with("END:");
+        match alarm.as_mut() {
+            Some(a) => a.push(l),
+            None => out.push(l),
+        }
+        if ending {
+            depth -= 1;
+            if depth == 1 && let Some(block) = alarm.take() {
+                let mut parsed = ParsedAlarm::default();
+                for p in block[1..block.len() - 1].iter().filter_map(|l| parse_line(l)) {
+                    parsed.read(&p);
+                }
+                if !(parsed.shows() && master.minutes_before(&parsed) == Some(minutes_before)) {
+                    out.extend(block);
+                    continue;
+                }
+                let end = block.len() - 1;
+                out.extend(block[..end].iter().filter(|l| !matches!(name(l).as_str(), "ACKNOWLEDGED" | SNOOZE_PROP)).cloned());
+                out.extend(state.lines());
+                out.push(block[end].clone());
+            }
+        }
+    }
+    out
 }

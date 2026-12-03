@@ -60,7 +60,7 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0053 | [Favorite senders: a local list of addresses, highlighted everywhere](0053-favorite-senders.md) | Accepted |
 | 0054 | [View attachments in the app; Open and Save beside it](0054-attachment-viewer.md) | Partly superseded by 0062 |
 | 0055 | [Name: satchel.email](0055-name-satchel-email.md) | Accepted |
-| 0056 | [Calendar alerts: VALARMs in the stored event, fired by the core](0056-calendar-alerts.md) | Accepted |
+| 0056 | [Calendar alerts: VALARMs in the stored event, fired by the core](0056-calendar-alerts.md) | Accepted; partly superseded by 0086 |
 | 0057 | [Calendar alerts scheduled with macOS](0057-calendar-alerts-in-macos.md) | Accepted |
 | 0058 | [Licensing: AGPL app, MIT/Apache libraries, a CLA](0058-licensing.md) | Accepted |
 | 0059 | [Signed releases from CI: Developer ID, Artifact Signing, attestations](0059-signing-releases.md) | Accepted |
@@ -90,3 +90,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0083 | [Update automatically once the app is left alone](0083-update-automatically-when-idle.md) | Accepted |
 | 0084 | [Agents can replace or withdraw their own waiting proposals](0084-agents-replace-and-withdraw-proposals.md) | Accepted |
 | 0085 | [Trust Outlook.com's `mx.microsoft.com` results, and read iCloud's per-check headers](0085-trust-outlook-mx-microsoft-com.md) | Accepted |
+| 0086 | [Alert dismissals and snoozes are shared through the calendar account](0086-shared-alert-dismissals.md) | Accepted |

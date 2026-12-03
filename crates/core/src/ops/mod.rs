@@ -172,6 +172,7 @@ fn describe(op: &OpRow) -> String {
         "send" => format!("Send \"{}\"", op.payload.get("subject").and_then(Value::as_str).unwrap_or("")),
         "cal_put" => "Save event".into(),
         "cal_delete" => "Delete event".into(),
+        "cal_alert" => "Share an alert's dismissal".into(),
         "contact_put" => "Save contact".into(),
         "contact_delete" => "Delete contact".into(),
         "mailbox_create" => format!("Create folder \"{}\"", op.payload.get("name").and_then(Value::as_str).unwrap_or("")),

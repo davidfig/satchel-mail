@@ -143,7 +143,7 @@ pub fn parse(ics: &str) -> ParsedCalendar {
             ("BEGIN", kind) if cur.is_some() => {
                 depth_other += 1;
                 if depth_other == 1 && kind == "VALARM" {
-                    alarm = Some(ParsedAlarm { action: String::new(), trigger: None, default: false });
+                    alarm = Some(ParsedAlarm::default());
                 }
                 continue;
             }

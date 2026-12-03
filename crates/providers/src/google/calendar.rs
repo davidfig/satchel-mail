@@ -48,19 +48,62 @@ fn partstat_to_google(p: PartStat) -> &'static str {
     }
 }
 
+/// The private extended property that shares alert dismissals and snoozes
+/// between Satchel's devices (0086). Private: only on our copy of the event.
+const ALERTS_KEY: &str = "satchelAlerts";
+
+/// The master's alarm states as the [`ALERTS_KEY`] value:
+/// `{"<minutes>": {"ack": ms, "snooze": [trigger ms, until ms]}}`.
+fn alerts_value(m: &satchel_ical::ParsedEvent) -> String {
+    let mut o = serde_json::Map::new();
+    for (minutes, st) in m.alarm_states().into_iter().filter(|(_, s)| !s.is_empty()) {
+        let mut v = serde_json::Map::new();
+        if let Some(t) = st.acknowledged {
+            v.insert("ack".into(), json!(t.timestamp_millis()));
+        }
+        if let Some((at, until)) = st.snooze {
+            v.insert("snooze".into(), json!([at.timestamp_millis(), until.timestamp_millis()]));
+        }
+        o.insert(minutes.to_string(), Value::Object(v));
+    }
+    Value::Object(o).to_string()
+}
+
+/// [`alerts_value`] read back, by minutes before the start.
+fn alert_states(item: &Value) -> HashMap<i32, satchel_ical::AlarmState> {
+    let Some(v) = item["extendedProperties"]["private"][ALERTS_KEY].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok()) else { return HashMap::new() };
+    let ms = |v: &Value| v.as_i64().and_then(|t| Utc.timestamp_millis_opt(t).single());
+    v.as_object()
+        .map(|o| {
+            o.iter()
+                .filter_map(|(k, v)| {
+                    let snooze = v["snooze"].as_array().and_then(|s| Some((ms(s.first()?)?, ms(s.get(1)?)?)));
+                    Some((k.parse().ok()?, satchel_ical::AlarmState { acknowledged: ms(&v["ack"]), snooze }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Google reminders as VALARM blocks: popups show, emails stay with Google.
-/// Those from the calendar's `defaults` are marked as such (0056).
+/// Those from the calendar's `defaults` are marked as such (0056); popups
+/// carry what other devices did to them (0086).
 fn reminder_alarms(item: &Value, defaults: &Value) -> Vec<String> {
     let r = &item["reminders"];
     let (list, default) = if r["useDefault"] == true { (defaults, true) } else { (&r["overrides"], false) };
-    let mark: &[&str] = if default { &[satchel_ical::DEFAULT_MARK] } else { &[] };
+    let states = alert_states(item);
     list.as_array()
         .map(|l| {
             l.iter()
                 .filter_map(|x| {
                     let minutes = i32::try_from(x["minutes"].as_i64()?).ok()?;
-                    let action = if x["method"] == "email" { "EMAIL" } else { "DISPLAY" };
-                    Some(satchel_ical::valarm(minutes, action, mark))
+                    let popup = x["method"] != "email";
+                    let mut extra: Vec<String> = if default { vec![satchel_ical::DEFAULT_MARK.into()] } else { vec![] };
+                    if popup && let Some(st) = states.get(&minutes) {
+                        extra.extend(st.lines());
+                    }
+                    let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+                    Some(satchel_ical::valarm(minutes, if popup { "DISPLAY" } else { "EMAIL" }, &extra))
                 })
                 .collect()
         })
@@ -339,6 +382,16 @@ impl CalendarProvider for GoogleCalendarProvider {
                 out.event_remote_id = v["id"].as_str().map(String::from);
                 out.event_etag = v["etag"].as_str().map(String::from);
             }
+            // Only our private copy's extended property changes, and nobody is told.
+            CalendarOp::Alert { calendar_remote_id, event_remote_id, ics, .. } => {
+                let parsed = satchel_ical::parse(ics);
+                let m = parsed.events.iter().find(|e| e.recurrence_id.is_none()).or(parsed.events.first()).context("invalid event")?;
+                let url = format!("{GCAL}/calendars/{}/events/{}?sendUpdates=none", crate::net::enc(calendar_remote_id), crate::net::enc(event_remote_id));
+                let body = json!({ "extendedProperties": { "private": { "satchelAlerts": alerts_value(m) } } });
+                let v = self.api.json(|h, t| h.patch(&url).bearer_auth(t).json(&body), "share alert").await?;
+                out.event_remote_id = Some(event_remote_id.clone());
+                out.event_etag = v["etag"].as_str().map(String::from);
+            }
             CalendarOp::Delete { calendar_remote_id, event_remote_id, notify, .. } => {
                 let send = if *notify { "all" } else { "none" };
                 let url = format!("{GCAL}/calendars/{}/events/{}?sendUpdates={send}", crate::net::enc(calendar_remote_id), crate::net::enc(event_remote_id));
@@ -393,6 +446,25 @@ mod tests {
         let p3 = satchel_ical::parse(&ics3);
         assert_eq!(p3.events[0].status, EventStatus::Cancelled);
         assert_eq!(p3.events[0].recurrence_id.as_ref().unwrap().to_utc().to_rfc3339(), "2026-01-26T14:00:00+00:00");
+    }
+
+    #[test]
+    fn alert_states_roundtrip() {
+        let item = json!({ "id": "r", "iCalUID": "r@google.com", "summary": "Call",
+            "start": { "dateTime": "2026-01-05T09:00:00Z" }, "end": { "dateTime": "2026-01-05T09:30:00Z" },
+            "reminders": { "useDefault": false, "overrides": [{ "method": "popup", "minutes": 10 }, { "method": "email", "minutes": 10 }, { "method": "popup", "minutes": 60 }] },
+            "extendedProperties": { "private": { "satchelAlerts": "{\"10\":{\"ack\":1767603000000},\"60\":{\"snooze\":[1767600000000,1767600300000]}}", "other": "x" } } });
+        let (_, ics) = google_to_ics(&item, "cal", &Value::Null).unwrap();
+        let p = satchel_ical::parse(&ics);
+        let states = p.events[0].alarm_states();
+        let ms = |t: i64| Utc.timestamp_millis_opt(t).unwrap();
+        assert_eq!(states[0], (10, satchel_ical::AlarmState { acknowledged: Some(ms(1767603000000)), snooze: None }));
+        assert_eq!(states[1], (60, satchel_ical::AlarmState { acknowledged: None, snooze: Some((ms(1767600000000), ms(1767600300000))) }));
+        assert_eq!(ics.matches("ACKNOWLEDGED").count(), 1, "not on the email reminder: {ics}");
+        let back: Value = serde_json::from_str(&alerts_value(&p.events[0])).unwrap();
+        assert_eq!(back, json!({ "10": { "ack": 1767603000000_i64 }, "60": { "snooze": [1767600000000_i64, 1767600300000_i64] } }));
+        // An ordinary edit doesn't send it: the private property is left alone.
+        assert!(ics_to_google(&ics).unwrap().get("extendedProperties").is_none());
     }
 
     #[test]

@@ -25,6 +25,9 @@ pub struct Fake {
     pub events: Mutex<Vec<(String, String)>>,
     /// `notify` of each calendar delete pushed to the server.
     pub cal_deletes: Mutex<Vec<bool>>,
+    /// Alert dismissals and snoozes shared with the server: (minutes
+    /// before, whether it was a snooze, the event's iCalendar).
+    pub cal_alerts: Mutex<Vec<(i32, bool, String)>>,
     /// Folders on the "server": (remote id, name, path). Remote ids follow the
     /// path, like IMAP, so renames change them.
     pub folders: Mutex<Vec<(String, String, String)>>,
@@ -261,8 +264,10 @@ impl CalendarProvider for SharedCal {
         Ok(())
     }
     async fn apply(&self, _ctx: &SyncCtx, op: &CalendarOp) -> Result<ApplyOutcome> {
-        if let CalendarOp::Delete { notify, .. } = op {
-            self.0.cal_deletes.lock().unwrap().push(*notify);
+        match op {
+            CalendarOp::Delete { notify, .. } => self.0.cal_deletes.lock().unwrap().push(*notify),
+            CalendarOp::Alert { minutes_before, snoozed_until, ics, .. } => self.0.cal_alerts.lock().unwrap().push((*minutes_before, snoozed_until.is_some(), ics.clone())),
+            CalendarOp::Put { .. } => {}
         }
         Ok(ApplyOutcome::default())
     }

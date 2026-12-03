@@ -1,7 +1,10 @@
 //! Calendars: occurrence expansion and free-time search here; writes,
 //! alerts, emailed invitations and place suggestions in the submodules.
 
+mod alert_sync;
 mod alerts;
+pub(crate) use alert_sync::{learn_alarm_state, showing_alerts};
+pub use alert_sync::ShowingAlert;
 pub use alerts::{alert_id, parse_alert_id};
 mod events;
 mod invites;

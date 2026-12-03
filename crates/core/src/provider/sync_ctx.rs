@@ -282,6 +282,19 @@ impl SyncCtx {
         Ok(())
     }
 
+    /// The alerts showing on this device for this account's events, for a
+    /// provider that has to ask its server whether they were dismissed or
+    /// snoozed elsewhere (0086).
+    pub fn showing_alerts(&self) -> Result<Vec<crate::calendar::ShowingAlert>> {
+        crate::calendar::showing_alerts(&self.store, &self.account.id, chrono::Utc::now())
+    }
+
+    /// Record that an event's alarm was dismissed or snoozed on another
+    /// device (0086). Returns whether that was news.
+    pub fn learn_alarm_state(&self, event_id: &str, minutes_before: i32, state: satchel_ical::AlarmState) -> Result<bool> {
+        crate::calendar::learn_alarm_state(&self.store, event_id, minutes_before, state)
+    }
+
     pub fn delete_event_remote(&self, calendar_id: &str, remote_id: &str) -> Result<()> {
         self.store.delete_event_by_remote(calendar_id, remote_id)
     }
