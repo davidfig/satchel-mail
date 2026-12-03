@@ -73,9 +73,11 @@ pub fn read_person(store: &Store, text: &str, last: Option<&str>) -> Result<Opti
     Ok(Some(DroppedProposal {
         agent_token: fm.str("agent_token").map(str::to_string),
         agent: fm.str("agent").map(str::to_string),
-        action: ProposalAction::SaveContact { contact },
+        action: Some(ProposalAction::SaveContact { contact }),
         rationale: why,
         source_thread_ids: vec![],
+        replaces: None,
+        withdraw: None,
     }))
 }
 

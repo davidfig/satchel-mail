@@ -234,3 +234,66 @@ async fn agent_mode_cannot_change_settings_or_agents() {
         assert_eq!(err.code, ErrorCode::Conflict, "{name}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn agents_replace_and_withdraw_only_their_own_waiting_proposals() {
+    let (engine, _fake, account, _dir) = setup().await;
+    let a = agent(&engine, AgentPolicy::default()).await;
+    let other = agent(&engine, AgentPolicy::default()).await;
+    let invoice = engine.store().message_id_by_remote(&account, "r3").unwrap().unwrap();
+    let ids = vec![invoice];
+    let replace = |caller: &Caller, proposal_id: &str, action: ProposalAction, rationale: &str| {
+        let cmd = Command::ReplaceProposal { proposal_id: proposal_id.into(), action, rationale: rationale.into(), source_thread_ids: vec![] };
+        let (engine, caller) = (engine.clone(), caller.clone());
+        async move { engine.handle(&caller, cmd).await.map(|v| serde_json::from_value::<Proposal>(v).unwrap()) }
+    };
+    let get = |id: &str| {
+        let (engine, cmd) = (engine.clone(), Command::GetProposal { proposal_id: id.into() });
+        async move { serde_json::from_value::<Proposal>(engine.handle(&Caller::User, cmd).await.unwrap()).unwrap() }
+    };
+
+    // A replacement is a new proposal; the old one is withdrawn and says by what.
+    let flag = propose(&engine, &a, ProposalAction::Flag { message_ids: ids.clone(), flagged: true }).await.unwrap();
+    let archive = replace(&a, &flag.id, ProposalAction::Archive { message_ids: ids.clone() }, "archive instead").await.unwrap();
+    assert_ne!(archive.id, flag.id);
+    assert_eq!(archive.status, ProposalStatus::Pending);
+    let old = get(&flag.id).await;
+    assert_eq!(old.status, ProposalStatus::Withdrawn);
+    assert_eq!(old.review_note.as_deref(), Some(format!("Replaced by proposal {}", archive.id).as_str()));
+    // The user can't approve what was replaced.
+    let err = engine.handle(&Caller::User, Command::ApproveProposal { proposal_id: flag.id.clone(), edited: None }).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Conflict);
+
+    // Changing only the rationale still makes a new proposal (not the old one back).
+    let reworded = replace(&a, &archive.id, ProposalAction::Archive { message_ids: ids.clone() }, "paid").await.unwrap();
+    assert_ne!(reworded.id, archive.id);
+    assert_eq!(reworded.rationale, "paid");
+    assert_eq!(get(&archive.id).await.status, ProposalStatus::Withdrawn);
+
+    // An invalid replacement leaves the old proposal waiting.
+    let err = replace(&a, &reworded.id, ProposalAction::Archive { message_ids: vec![] }, "").await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidInput);
+    assert_eq!(get(&reworded.id).await.status, ProposalStatus::Pending);
+
+    // Another agent's proposal looks missing, and the user rejects instead.
+    let err = engine.handle(&other, Command::WithdrawProposal { proposal_id: reworded.id.clone() }).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+    assert!(replace(&other, &reworded.id, ProposalAction::Archive { message_ids: ids.clone() }, "").await.is_err());
+    assert!(engine.handle(&Caller::User, Command::WithdrawProposal { proposal_id: reworded.id.clone() }).await.is_err());
+
+    engine.handle(&a, Command::WithdrawProposal { proposal_id: reworded.id.clone() }).await.unwrap();
+    let gone = get(&reworded.id).await;
+    assert_eq!(gone.status, ProposalStatus::Withdrawn);
+    assert_eq!(gone.review_note.as_deref(), Some("Withdrawn by the agent"));
+    let waiting: Vec<Proposal> = serde_json::from_value(engine.handle(&Caller::User, Command::ListProposals { status: Some(ProposalStatus::Pending) }).await.unwrap()).unwrap();
+    assert!(waiting.is_empty(), "{waiting:?}");
+
+    // Once the user has decided, it's too late.
+    let flag = propose(&engine, &a, ProposalAction::Flag { message_ids: ids.clone(), flagged: true }).await.unwrap();
+    engine.handle(&Caller::User, Command::RejectProposal { proposal_id: flag.id.clone(), note: None }).await.unwrap();
+    let err = engine.handle(&a, Command::WithdrawProposal { proposal_id: flag.id.clone() }).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Conflict);
+    let err = replace(&a, &flag.id, ProposalAction::Archive { message_ids: ids.clone() }, "").await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::Conflict);
+    assert_eq!(get(&flag.id).await.status, ProposalStatus::Rejected);
+}

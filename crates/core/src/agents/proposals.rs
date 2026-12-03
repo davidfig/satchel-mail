@@ -13,7 +13,9 @@ use crate::store::new_id;
 use crate::mail::drafts::check_addresses;
 
 impl Engine {
-    pub(crate) fn create_proposal(&self, agent: &Agent, mut action: ProposalAction, rationale: String, source_thread_ids: Vec<String>) -> Result<Proposal> {
+    /// A new proposal from `agent`. `replaces` is the agent's proposal this
+    /// one takes the place of, which the duplicate check skips.
+    pub(crate) fn create_proposal(&self, agent: &Agent, mut action: ProposalAction, rationale: String, source_thread_ids: Vec<String>, replaces: Option<&str>) -> Result<Proposal> {
         // A new event gets its own UID and the account as organizer: reusing a
         // real meeting's UID could turn "New event" into an update of it.
         if let ProposalAction::CreateEvent { event } = &mut action {
@@ -34,7 +36,7 @@ impl Engine {
         // Agents retry; an identical pending proposal is returned instead of duplicated.
         let wanted = serde_json::to_value(&action)?;
         for existing in self.store.list_proposals(Some(ProposalStatus::Pending), Some(&agent.id))? {
-            if serde_json::to_value(&existing.action)? == wanted {
+            if Some(existing.id.as_str()) != replaces && serde_json::to_value(&existing.action)? == wanted {
                 return Ok(existing);
             }
         }

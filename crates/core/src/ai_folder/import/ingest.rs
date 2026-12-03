@@ -15,8 +15,14 @@ impl Engine {
             return;
         }
         for path in crate::ai_folder::import::pending(&settings.mirror) {
+            // A withdrawal's result is written back, but its file isn't
+            // recorded: the proposal keeps the file it was made from.
+            let mut withdrawal = false;
             let created = match crate::ai_folder::import::read(&self.store, &settings.mirror, &path) {
-                Ok(d) => self.ingest_one(&settings.mirror, d).await,
+                Ok(d) => {
+                    withdrawal = d.withdraw.is_some();
+                    self.ingest_one(&settings.mirror, d).await
+                }
                 Err(e) => Err(format!("{e:#}")),
             };
             let outcome = match &created {
@@ -24,7 +30,9 @@ impl Engine {
                 Err(e) => crate::ai_folder::import::Outcome::Error(e.clone()),
             };
             let file = crate::ai_folder::import::finish(&settings.mirror, &path, outcome);
-            self.record_processed_file(created.as_ref().ok(), file);
+            if !withdrawal {
+                self.record_processed_file(created.as_ref().ok(), file);
+            }
         }
         self.ingest_person_files(&settings.mirror).await;
     }
@@ -87,8 +95,20 @@ impl Engine {
             Some(label) => format!("[{label}] {}", d.rationale),
             None => d.rationale,
         };
-        let cmd = Command::CreateProposal { action: d.action, rationale, source_thread_ids: d.source_thread_ids };
-        let v = self.handle(&Caller::Agent(agent), cmd).await.map_err(|e| e.message)?;
+        let caller = Caller::Agent(agent);
+        let cmd = match (d.withdraw, d.action) {
+            // Returns the withdrawn proposal, so its file shows the outcome.
+            (Some(proposal_id), _) => {
+                self.handle(&caller, Command::WithdrawProposal { proposal_id: proposal_id.clone() }).await.map_err(|e| e.message)?;
+                Command::GetProposal { proposal_id }
+            }
+            (None, None) => return Err("missing `action:`".into()),
+            (None, Some(action)) => match d.replaces {
+                Some(proposal_id) => Command::ReplaceProposal { proposal_id, action, rationale, source_thread_ids: d.source_thread_ids },
+                None => Command::CreateProposal { action, rationale, source_thread_ids: d.source_thread_ids },
+            },
+        };
+        let v = self.handle(&caller, cmd).await.map_err(|e| e.message)?;
         serde_json::from_value(v).map_err(|e| e.to_string())
     }
 }

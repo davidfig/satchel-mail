@@ -1,6 +1,8 @@
-//! Agents: who they are, and what they propose.
+//! Agents: who they are, what they propose (`proposals`), and taking a
+//! proposal back or replacing it (`withdraw`).
 
 mod proposals;
+mod withdraw;
 
 
 use anyhow::Result;

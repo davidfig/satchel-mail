@@ -52,7 +52,7 @@ pub fn cutoff() -> chrono::DateTime<Utc> {
 }
 
 fn decided(s: ProposalStatus) -> bool {
-    matches!(s, ProposalStatus::Approved | ProposalStatus::Applied | ProposalStatus::Rejected | ProposalStatus::Failed)
+    matches!(s, ProposalStatus::Approved | ProposalStatus::Applied | ProposalStatus::Rejected | ProposalStatus::Failed | ProposalStatus::Withdrawn)
 }
 
 /// This computer's recent proposals as sync items.

@@ -20,6 +20,20 @@ pub(crate) fn rationale_prop() -> Value {
 }
 
 pub(crate) fn tools() -> Vec<Tool> {
+    let mut v = all_tools();
+    // Every propose tool can stand in for one of the agent's own waiting
+    // proposals (0084).
+    for t in v.iter_mut().filter(|t| t.name.starts_with("propose_")) {
+        let mut s = (*t.input_schema).clone();
+        if let Some(Value::Object(props)) = s.get_mut("properties") {
+            props.insert("replaces".into(), json!({ "type": "string", "description": "A proposal_id of yours that is still pending: this proposal takes its place and that one is withdrawn." }));
+        }
+        t.input_schema = Arc::new(s);
+    }
+    v
+}
+
+fn all_tools() -> Vec<Tool> {
     let ro = |t: Tool| t.annotate(ToolAnnotations::new().read_only(true));
     let src = ids_prop("Thread ids this proposal is based on.");
     vec![
@@ -108,6 +122,7 @@ pub(crate) fn tools() -> Vec<Tool> {
             "source_thread_ids": src, "rationale": rationale_prop()
         }), &["contact_ids", "rationale"])),
         ro(Tool::new("get_proposal_status", "Check whether the user approved, edited, or rejected a proposal (with their note).", schema(json!({ "proposal_id": { "type": "string" } }), &["proposal_id"]))),
-        ro(Tool::new("list_my_proposals", "List proposals you made, optionally filtered by status.", schema(json!({ "status": { "type": "string", "enum": ["pending", "applied", "rejected", "stale", "failed"] } }), &[]))),
+        ro(Tool::new("list_my_proposals", "List proposals you made, optionally filtered by status.", schema(json!({ "status": { "type": "string", "enum": ["pending", "applied", "rejected", "stale", "failed", "withdrawn"] } }), &[]))),
+        Tool::new("withdraw_proposal", "Take back one of your proposals that is still pending, e.g. one that's no longer needed. To change one instead, propose again with `replaces`.", schema(json!({ "proposal_id": { "type": "string" } }), &["proposal_id"])),
     ]
 }

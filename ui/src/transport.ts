@@ -19,8 +19,8 @@ export interface Transport {
   setTitle(title: string): void;
   /** Whether we may show system notifications; `ask` prompts the user if undecided. */
   canNotify(ask: boolean): Promise<boolean>;
-  /** Shows a system notification. `onClick` runs only where the platform reports clicks (the web).
-   *  On the web, a notification replaces the last one with the same `tag`. */
+  /** Shows a system notification; `onClick` runs when it's clicked. On the web, a notification
+   *  replaces the last one with the same `tag`. */
   notify(title: string, body: string, onClick?: () => void, tag?: string): void;
   /** Whether the host schedules calendar alerts with the OS (the Mac app), so the UI shouldn't notify for them (0057). */
   osAlerts(): Promise<boolean>;
@@ -124,9 +124,30 @@ class TauriTransport implements Transport {
     return this.host<boolean>('can_notify', { ask });
   }
 
-  notify(title: string, body: string) {
-    // Desktop notifications don't report clicks; clicking one brings the app forward.
-    void this.host('notify', { title, body });
+  /** What to do when a notification is clicked, by the id the host was given. */
+  private clicks = new Map<string, () => void>();
+  private clickSeq = 0;
+  private listeningForClicks = false;
+
+  notify(title: string, body: string, onClick?: () => void) {
+    // Clicking one brings the app forward and sends its id back (Windows: only
+    // while the toast is on screen, not from the Action Center).
+    let id: string | undefined;
+    if (onClick) {
+      if (!this.listeningForClicks) {
+        this.listeningForClicks = true;
+        void import('@tauri-apps/api/event').then(({ listen }) => listen<string>('satchel://notification-click', (msg) => {
+          const fn = this.clicks.get(msg.payload);
+          this.clicks.delete(msg.payload);
+          fn?.();
+        }));
+      }
+      id = String(++this.clickSeq);
+      this.clicks.set(id, onClick);
+      // Notification Center keeps old ones; don't keep every callback forever.
+      if (this.clicks.size > 50) this.clicks.delete(this.clicks.keys().next().value!);
+    }
+    void this.host('notify', { title, body, id });
   }
 
   private os: Promise<boolean> | undefined;

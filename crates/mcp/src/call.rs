@@ -24,7 +24,11 @@ impl SatchelMcp {
             chrono::DateTime::parse_from_rfc3339(&v).map(|d| d.with_timezone(&chrono::Utc)).map_err(|_| format!("`{k}` must be an RFC 3339 date-time"))
         };
         let rationale = s("rationale").unwrap_or_default();
-        let propose = |action: ProposalAction, sources: Vec<String>| Command::CreateProposal { action, rationale: rationale.clone(), source_thread_ids: sources };
+        let replaces = s("replaces");
+        let propose = |action: ProposalAction, sources: Vec<String>| match replaces.clone() {
+            Some(proposal_id) => Command::ReplaceProposal { proposal_id, action, rationale: rationale.clone(), source_thread_ids: sources },
+            None => Command::CreateProposal { action, rationale: rationale.clone(), source_thread_ids: sources },
+        };
 
         match name {
             "whoami" => {
@@ -227,6 +231,7 @@ impl SatchelMcp {
                 let v = self.run(Command::GetProposal { proposal_id: req("proposal_id")? }).await?;
                 Ok(json!({ "status": v["status"], "summary": v["summary"], "review_note": v["review_note"], "decided_at": v["decided_at"] }))
             }
+            "withdraw_proposal" => self.run(Command::WithdrawProposal { proposal_id: req("proposal_id")? }).await,
             "list_my_proposals" => {
                 let status = s("status").map(|x| serde_json::from_value::<ProposalStatus>(json!(x))).transpose().map_err(|_| "unknown status")?;
                 self.run(Command::ListProposals { status }).await

@@ -22,8 +22,10 @@ pub struct Parsed {
     /// Raw text/calendar parts (iMIP invitations).
     pub calendar_parts: Vec<String>,
     pub snippet: String,
-    /// The topmost Authentication-Results header (added by the receiving server).
-    pub auth_results: Option<String>,
+    /// The receiving server's Authentication-Results headers: the topmost
+    /// one and any directly below it, with no other header between. Some
+    /// servers (iCloud) write one header per check. See `auth_block_verified`.
+    pub auth_results: Vec<String>,
     pub unsubscribe: Option<Unsubscribe>,
     /// Headers mark it as list or machine-sent mail (see `bulk_headers()`).
     pub bulk_headers: bool,
@@ -166,11 +168,21 @@ pub fn parse(raw: &[u8]) -> Option<Parsed> {
         attachments,
         calendar_parts,
         snippet,
-        auth_results: header("Authentication-Results"),
+        auth_results: top_auth_results(&msg),
         bulk_headers: bulk_headers(&header),
         reply_marker,
         unsubscribe,
     })
+}
+
+/// The topmost run of adjacent Authentication-Results headers, unfolded.
+fn top_auth_results(msg: &mail_parser::Message<'_>) -> Vec<String> {
+    let is_ar = |n: &str| n.eq_ignore_ascii_case("Authentication-Results");
+    msg.headers_raw()
+        .skip_while(|(n, _)| !is_ar(n))
+        .take_while(|(n, _)| is_ar(n))
+        .map(|(_, v)| v.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
 }
 
 /// Helpdesks (Zendesk, Jira, GovQA, …) start each message with a line like

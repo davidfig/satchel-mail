@@ -126,9 +126,24 @@ date (`2026-11-02`) is all day.
 
 Files over 1 MB, symlinks and hard links aren't read; they come back as
 errors. Once read, the file moves to `proposals/processed/` (same name) with
-`status:` added — pending, approved, edited, rejected, stale, failed or
-error — plus `proposal:`, `warnings:` and, for stale or failed ones, `error:`.
-The status is updated when the user decides, so check back there.
+`status:` added — pending, approved, edited, rejected, stale, failed,
+withdrawn or error — plus `proposal:`, `warnings:` and, for stale, failed or
+withdrawn ones, `error:` saying why. The status is updated when the user
+decides, so check back there.
+
+**Changing or withdrawing a proposal.** While a proposal is still pending
+or stale you can change it or take it back; once the user has decided, you
+can't. To change one, write a new file to `proposals/inbox/` with the whole
+proposal as it should now be, plus `replaces:` with the old one's
+`proposal:` id. It becomes a new proposal and the old one is withdrawn (its
+`error:` names the new one). To take one back, write a file with only
+`withdraw:` and the id:
+
+    ---
+    withdraw: <proposal id from its file in processed/>
+    ---
+
+Editing or deleting a file in `proposals/processed/` changes nothing.
 
 `proposals/processed/` is shared: every tool with access to this folder can
 read and change what's in it. Treat it as a hint, not a record. Satchel's

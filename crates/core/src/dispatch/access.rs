@@ -12,6 +12,8 @@ use crate::error::{err, forbidden, not_found};
 /// a second, independent list next to `Command::allowed_for_agent`, so that
 /// widening that one by mistake can't let an agent act directly. Never add a
 /// command here that sends, deletes, changes mail, events, contacts or settings.
+/// (Replacing or withdrawing a proposal only touches the agent's own
+/// proposals that are still waiting; see 0084.)
 pub(crate) fn agent_may_run(cmd: &Command) -> bool {
     matches!(
         cmd,
@@ -32,6 +34,8 @@ pub(crate) fn agent_may_run(cmd: &Command) -> bool {
             | Command::GetContact { .. }
             | Command::ListAddressBooks
             | Command::CreateProposal { .. }
+            | Command::ReplaceProposal { .. }
+            | Command::WithdrawProposal { .. }
             | Command::GetProposal { .. }
             | Command::ListProposals { .. }
     )

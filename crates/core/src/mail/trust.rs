@@ -22,8 +22,11 @@ const LEARN_MIN: usize = 20;
 const DKIM_TIMEOUT: Duration = Duration::from_secs(3);
 
 const GOOGLE: &[&str] = &["mx.google.com"];
-/// Microsoft 365 and Outlook.com mostly write no authserv-id at all.
-const MICROSOFT: &[&str] = &["*.protection.outlook.com", "outlook.com"];
+/// Microsoft 365 writes no authserv-id at all; Outlook.com now writes
+/// `mx.microsoft.com` on nearly every message. Both are safe to trust only
+/// because Exchange renames incoming copies to
+/// Authentication-Results-Original (0085).
+const MICROSOFT: &[&str] = &["*.protection.outlook.com", "outlook.com", "mx.microsoft.com"];
 const FASTMAIL: &[&str] = &["*.messagingengine.com"];
 const ICLOUD: &[&str] = &["*.icloud.com", "*.me.com"];
 
@@ -65,7 +68,7 @@ pub(crate) fn builtin_auth_servers(config: &AccountConfig) -> Option<AuthServers
 fn top_authserv(raw: &[u8]) -> String {
     let find = |pat: &[u8]| raw.windows(pat.len()).position(|w| w == pat).map(|i| i + pat.len());
     let end = [find(b"\r\n\r\n"), find(b"\n\n")].into_iter().flatten().min().unwrap_or(raw.len());
-    let header = satchel_mime::parse(&raw[..end]).and_then(|p| p.auth_results);
+    let header = satchel_mime::parse(&raw[..end]).and_then(|p| p.auth_results.into_iter().next());
     header.and_then(|h| satchel_mime::authserv_id(&h)).unwrap_or_default()
 }
 
@@ -75,7 +78,7 @@ fn top_authserv(raw: &[u8]) -> String {
 /// count, since anyone can put any address in From.
 pub(crate) fn sender_verified_by(p: &satchel_mime::Parsed, trusted: &AuthServers) -> bool {
     let domain = p.from.as_ref().map(|f| satchel_mime::email_domain(&f.email)).unwrap_or_default();
-    p.auth_results.as_deref().is_some_and(|a| satchel_mime::auth_verified(a, &domain, trusted))
+    satchel_mime::auth_block_verified(&p.auth_results, &domain, trusted)
 }
 
 /// Whether any server's Authentication-Results count for the account.
@@ -89,7 +92,7 @@ impl Engine {
     /// Satchel checked itself (see [`Self::check_dkim`]).
     pub(crate) fn sender_verified(&self, message_id: &str, account_id: &str, p: &satchel_mime::Parsed) -> bool {
         let trusted = self.auth_servers(account_id);
-        (p.auth_results.is_some() && sender_verified_by(p, &trusted)) || (!any_trusted(&trusted) && self.dkim_verified(message_id, p))
+        (!p.auth_results.is_empty() && sender_verified_by(p, &trusted)) || (!any_trusted(&trusted) && self.dkim_verified(message_id, p))
     }
 
     /// Whether a DKIM signature Satchel verified on this message vouches for its From domain.
@@ -169,6 +172,7 @@ mod tests {
     fn known_providers() {
         assert_eq!(builtin_auth_servers(&imap("imap.gmail.com")).unwrap().ids, ["mx.google.com"]);
         assert!(builtin_auth_servers(&imap("outlook.office365.com")).unwrap().no_id);
+        assert!(builtin_auth_servers(&imap("outlook.office365.com")).unwrap().matches(Some("mx.microsoft.com")));
         assert!(builtin_auth_servers(&imap("imap.mail.me.com")).unwrap().matches(Some("dmarc.icloud.com")));
         assert!(builtin_auth_servers(&imap("imap.fastmail.com")).unwrap().matches(Some("mx3.messagingengine.com")));
         assert!(builtin_auth_servers(&imap("mail.example.test")).is_none());

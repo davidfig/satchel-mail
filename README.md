@@ -15,7 +15,7 @@ sent, moved or scheduled until you approve it in AI Proposals.
 - **Contacts:** built from the people you write to, editable and mergeable
   (one person, many addresses), synced with CardDAV, Google Contacts and
   Outlook contacts.
-- **AI surface:** MCP server (`satchel mcp`) with 29 read + propose tools, an
+- **AI surface:** MCP server (`satchel mcp`) with 30 read + propose tools, an
   AI-readable folder (`~/Satchel/`), per-agent access policies, an audit log.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the architecture and
