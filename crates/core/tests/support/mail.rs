@@ -59,6 +59,8 @@ pub struct Fake {
     pub hold_ops: std::sync::atomic::AtomicBool,
     /// The context of the latest sync, for writing as a sync would.
     pub ctx: Mutex<Option<SyncCtx>>,
+    /// Make each sync take a few seconds, like a long pass over a big account.
+    pub slow_sync: std::sync::atomic::AtomicBool,
 }
 
 pub fn raw(id: &str, from: &str, subject: &str, irt: Option<&str>) -> Vec<u8> {
@@ -78,6 +80,9 @@ impl MailProvider for Fake {
         Ok(())
     }
     async fn sync(&self, ctx: &SyncCtx) -> Result<()> {
+        if self.slow_sync.load(std::sync::atomic::Ordering::Relaxed) {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
         *self.ctx.lock().unwrap() = Some(ctx.clone());
         ctx.set_mailboxes(&[
             RemoteMailbox { remote_id: "INBOX".into(), name: "Inbox".into(), path: "INBOX".into(), role: MailboxRole::Inbox, is_label: false },

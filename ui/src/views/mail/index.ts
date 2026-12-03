@@ -292,7 +292,16 @@ export class MailView {
       const still = this.list.find(this.openThread.thread_id);
       if (still) this.openSummary = still;
       if (still && still.message_count !== this.openThread.messages.length) void this.showThread(still.thread_id, false, true);
+      // Gone from the list: if it was deleted (a discarded draft), close it.
+      if (!still) void this.closeIfDeleted(this.openThread.thread_id);
     }
+  }
+
+  private async closeIfDeleted(threadId: string) {
+    const exists = await api.getThread(threadId).then(() => true, () => false);
+    if (exists || this.openThread?.thread_id !== threadId) return;
+    store.set({ selectedThread: null });
+    this.renderEmptyReader();
   }
 
   toggleSelect(t: ThreadSummary) {

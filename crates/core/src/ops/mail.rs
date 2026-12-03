@@ -54,6 +54,7 @@ impl Engine {
                     // The new copy shows up on next sync; remember its remote id.
                     self.store.set_cursor(&ctx.account.id, &format!("draft:{draft_id}"), &rid)?;
                 }
+                ctx.messages_changed();
                 return Ok(());
             }
             "delete_draft" => {
@@ -69,6 +70,8 @@ impl Engine {
                 };
                 mail.apply(ctx, &ResolvedOp::DeleteDraft { message: msg.clone() }).await?;
                 self.store.delete_message(&msg.id)?;
+                // Nothing else will tell the list or the Drafts count it's gone.
+                ctx.messages_changed();
                 return Ok(());
             }
             "send" => {

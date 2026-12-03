@@ -214,3 +214,27 @@ async fn the_server_catching_up_leaves_a_deleted_message_deleted() {
     assert!(in_role(&engine, &account, "j0", Trash));
     assert!(!in_role(&engine, &account, "j0", Inbox));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn discarding_a_server_draft_tells_the_ui_it_is_gone() {
+    let (engine, fake, account, _dir) = setup().await;
+    let [id] = deliver_and_sync(&engine, &fake, &account, &[("d1", "Half written", "INBOX")]).await.try_into().unwrap();
+    let draft: Draft = serde_json::from_value(engine.handle(&Caller::User, Command::EditDraft { message_id: id.clone() }).await.unwrap()).unwrap();
+    fake.slow_sync.store(true, Ordering::Relaxed);
+    let mut events = engine.subscribe();
+    engine.handle(&Caller::User, Command::DeleteDraft { draft_id: draft.id.unwrap() }).await.unwrap();
+    wait_for(|| fake.applied.lock().unwrap().iter().any(|a| a == "delete_draft")).await;
+    // At once, not when the rest of the sync pass ends: until then the list
+    // and the Drafts count keep showing it, as if the delete hadn't worked.
+    let changed = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(CoreEvent::MessagesChanged { account_id }) = events.recv().await
+                && account_id == account
+            {
+                break;
+            }
+        }
+    });
+    changed.await.expect("a messages_changed event");
+    assert!(engine.store().message_row(&id).unwrap().is_none());
+}
