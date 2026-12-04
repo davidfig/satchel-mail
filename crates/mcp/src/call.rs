@@ -60,6 +60,7 @@ impl SatchelMcp {
                     before,
                     before_id: s("before_thread_id"),
                     offset: None,
+                    keep_thread_ids: vec![],
                 };
                 let total = self.run(Command::CountThreads { query: q.clone() }).await?;
                 let threads = self.run(Command::ListThreads { query: q }).await?;

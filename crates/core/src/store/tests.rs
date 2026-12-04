@@ -189,6 +189,28 @@ fn unread_ids_by_mailbox_or_role() {
 }
 
 #[test]
+fn kept_threads_stay_in_unread_and_flagged_searches() {
+    let s = Store::open_in_memory().unwrap();
+    let acc = s.insert_account(&AccountConfig::Gmail { email: "a@x.test".into(), display_name: "A".into() }).unwrap();
+    let inbox = s.upsert_mailbox(&acc.id, "INBOX", "Inbox", "INBOX", MailboxRole::Inbox, false).unwrap();
+    let mut read = rec("1", "m1", None, "read", 0);
+    read.flags.seen = true;
+    s.upsert_message(&acc.id, &read, &[(inbox.clone(), None)]).unwrap();
+    s.upsert_message(&acc.id, &rec("2", "m2", None, "unread", 1), &[(inbox.clone(), None)]).unwrap();
+    let read_thread = s.list_threads(&ThreadFilter { limit: 10, ..Default::default() }).unwrap().into_iter().find(|t| t.subject == "read").unwrap().thread_id;
+    let count = |term: MsgTerm, negate: bool, keep: Vec<String>| s.count_threads(&ThreadFilter { conds: vec![MsgCond { term, negate }], keep, ..Default::default() }).unwrap();
+    assert_eq!(count(MsgTerm::Unread, false, vec![]), 1);
+    // Just read while open: still listed under is:unread, and not under -is:unread.
+    assert_eq!(count(MsgTerm::Unread, false, vec![read_thread.clone()]), 2);
+    assert_eq!(count(MsgTerm::Unread, true, vec![]), 1);
+    assert_eq!(count(MsgTerm::Unread, true, vec![read_thread.clone()]), 1);
+    assert_eq!(count(MsgTerm::Flagged, false, vec![read_thread.clone()]), 1);
+    // Other terms still apply to a kept thread.
+    let conds = vec![MsgCond::new(MsgTerm::Unread), MsgCond::new(MsgTerm::Subject("nothing".into()))];
+    assert_eq!(s.count_threads(&ThreadFilter { conds, keep: vec![read_thread], ..Default::default() }).unwrap(), 0);
+}
+
+#[test]
 fn with_search_and_person_summary() {
     let s = Store::open_in_memory().unwrap();
     let acc = s.insert_account(&AccountConfig::Gmail { email: "a@x.test".into(), display_name: "A".into() }).unwrap();

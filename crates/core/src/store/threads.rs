@@ -204,7 +204,7 @@ impl Store {
         for cond in &f.conds {
             if cond.negate {
                 thread_p.extend(scope_p.iter().cloned());
-                let sql = Self::term_sql(&cond.term, &mut thread_p);
+                let sql = Self::cond_sql(f, &cond.term, true, &mut thread_p);
                 thread_where.push(format!("NOT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=t.id{scope} AND {sql})"));
                 continue;
             }
@@ -226,7 +226,7 @@ impl Store {
                     pre_p.push(V::Text(q.clone()));
                 }
             }
-            msg_conds.push(Self::term_sql(&cond.term, &mut p));
+            msg_conds.push(Self::cond_sql(f, &cond.term, false, &mut p));
         }
         if let Some(ids) = &f.message_ids {
             if ids.is_empty() {
@@ -246,6 +246,20 @@ impl Store {
         pre_where.append(&mut thread_where);
         pre_p.append(&mut thread_p);
         Ok(Some((pre_where, pre_p)))
+    }
+
+    /// A search term's SQL, except that `is:unread` and `is:flagged` hold for
+    /// the filter's kept threads whatever their state (the thread the user is
+    /// reading stays in an unread view).
+    fn cond_sql(f: &ThreadFilter, term: &MsgTerm, negate: bool, p: &mut Vec<rusqlite::types::Value>) -> String {
+        let sql = Self::term_sql(term, p);
+        if f.keep.is_empty() || !matches!(term, MsgTerm::Unread | MsgTerm::Flagged) {
+            return sql;
+        }
+        let ph = vec!["?"; f.keep.len()].join(",");
+        p.extend(f.keep.iter().map(|id| rusqlite::types::Value::Text(id.clone())));
+        // A negated term is wrapped in NOT EXISTS, so a kept thread must never match it.
+        if negate { format!("({sql} AND m.thread_id NOT IN ({ph}))") } else { format!("({sql} OR m.thread_id IN ({ph}))") }
     }
 
     /// List threads newest first. Paging is either keyset (`before` +

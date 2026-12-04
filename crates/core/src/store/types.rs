@@ -167,6 +167,9 @@ pub struct ThreadFilter {
     pub before_id: Option<String>,
     pub offset: u32,
     pub limit: u32,
+    /// Threads that still match `is:unread`/`is:flagged` (and their
+    /// negations) whatever their state, while the user has them open.
+    pub keep: Vec<String>,
 }
 
 /// One search condition on a message (see `mail::search`).

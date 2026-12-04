@@ -76,6 +76,7 @@ impl Engine {
             before_id: q.before_id.clone(),
             offset: q.offset.unwrap_or(0),
             limit: q.limit.unwrap_or(50).min(500),
+            keep: q.keep_thread_ids.iter().take(500).cloned().collect(),
             ..Default::default()
         };
         let mut listed = q.role;

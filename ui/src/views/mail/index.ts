@@ -59,6 +59,10 @@ export class MailView {
   /** The list row of the open conversation, kept when a refresh drops it
    *  from the list (unflagged in Flagged, read under `is:unread`). */
   openSummary: ThreadSummary | null = null;
+  /** Conversations opened since this folder was loaded. They stay listed
+   *  after being read or unflagged until the user leaves the folder, so
+   *  reading mail in an unread view doesn't pull it out from under them. */
+  kept = new Set<string>();
   replyBox: ReplyBox | null = null;
   /** The conversation the reader shows or is loading. */
   readerThread: string | null = null;
@@ -166,6 +170,7 @@ export class MailView {
     else if (s.kind === 'smart') q.smart_folder_id = s.id;
     else if (s.kind === 'person') q.search = personQuery(s.emails, s.filter);
     else q.search = s.query;
+    if (this.kept.size) q.keep_thread_ids = [...this.kept];
     return q;
   }
 
@@ -238,6 +243,7 @@ export class MailView {
     if (this.loadedKey && leaving) this.lastCursor.set(this.loadedKey, leaving);
     this.loadedKey = sourceKey(store.state.source);
     this.cursor = -1;
+    this.kept.clear();
     this.selected.clear();
     this.range = null;
     this.scroller.scrollTop = 0;

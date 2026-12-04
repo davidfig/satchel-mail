@@ -158,6 +158,9 @@ export interface ThreadQuery {
   before?: ISODate | null;
   before_id?: Id | null;
   offset?: number | null;
+  /** Conversations open in this visit: `is:unread` and `is:flagged` still
+   *  hold for them after they're read or unflagged. */
+  keep_thread_ids?: Id[];
 }
 
 export interface OutgoingAttachment {

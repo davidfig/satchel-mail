@@ -310,6 +310,11 @@ pub struct ThreadQuery {
     /// Offset paging (random access for windowed lists).
     #[serde(default)]
     pub offset: Option<u32>,
+    /// Conversations to keep listed while the user has them open: `is:unread`
+    /// and `is:flagged` still hold for them after they're read or unflagged,
+    /// so reading a conversation in an unread view doesn't drop it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keep_thread_ids: Vec<Id>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

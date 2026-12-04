@@ -57,6 +57,7 @@ async function load(view: MailView, threadId: string, markRead: boolean) {
       return;
     }
     view.openThread = thread;
+    view.kept.add(threadId);
     // Opened from outside the loaded rows (a notification, Review, or
     // scrolled away): build the summary so the header's actions still work.
     view.openSummary = view.list.find(threadId) ?? summaryOf(thread);
