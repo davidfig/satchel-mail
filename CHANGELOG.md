@@ -11,6 +11,10 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.25 (2026-12-04)
+
+- Smart folders now have Mark all as read in their right-click menu, like other folders. It marks the conversations the folder lists as read, and Undo puts them back.
+
 ## 0.1.24 (2026-12-04)
 
 - A conversation you open in an unread smart folder (or any view searching for unread or flagged mail) now stays in the list while you're in that folder, instead of disappearing as soon as it's marked read. It goes once you leave the folder.
