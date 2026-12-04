@@ -231,6 +231,27 @@ async fn negated_terms_leave_out_the_whole_thread() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn marking_a_smart_folder_read_reads_its_conversations_only() {
+    let (engine, fake, account, _dir) = setup().await;
+    let (zeds, mine) = zeds_thread(&engine, &fake, &account).await;
+    let user = Caller::User;
+    let folder = save_folder(&engine, "From Zed", "from:zed", SmartBadge::Unread).await;
+    let unread_before = subjects(&engine, &user, "is:unread").await;
+    let mark = Command::MarkAllRead { mailbox_id: None, role: None, smart_folder_id: Some(folder.id.clone()) };
+    let v = engine.handle(&user, mark.clone()).await.unwrap();
+    let mut ids: Vec<String> = serde_json::from_value(v["message_ids"].clone()).unwrap();
+    ids.sort();
+    let mut want = vec![zeds, mine];
+    want.sort();
+    assert_eq!(ids, want, "the whole conversation, my reply in Archive too");
+    let unread_after = subjects(&engine, &user, "is:unread").await;
+    assert_eq!(unread_after, unread_before.into_iter().filter(|s| s != "Plan").collect::<Vec<_>>(), "nothing outside the folder");
+    // Agents can't.
+    let bot = agent(&engine, AgentPolicy::default()).await;
+    assert!(engine.handle(&bot, mark).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn negated_terms_cant_reveal_mail_outside_an_agents_date_limit() {
     let (engine, fake, account, _dir) = setup().await;
     // Bob's message is older than the agent's limit; only the reply is inside it.

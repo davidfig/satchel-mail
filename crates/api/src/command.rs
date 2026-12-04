@@ -61,9 +61,15 @@ pub enum Command {
 
     // mail writes (user scope only)
     SetFlags { message_ids: Vec<Id>, seen: Option<bool>, flagged: Option<bool> },
-    /// Mark every unread message in one mailbox, or in every mailbox with a
-    /// role, as read. Returns {message_ids} (what changed, for undo).
-    MarkAllRead { mailbox_id: Option<Id>, role: Option<MailboxRole> },
+    /// Mark every unread message in one mailbox, in every mailbox with a
+    /// role, or in the conversations a smart folder lists, as read. Returns
+    /// {message_ids} (what changed, for undo).
+    MarkAllRead {
+        mailbox_id: Option<Id>,
+        role: Option<MailboxRole>,
+        #[serde(default)]
+        smart_folder_id: Option<Id>,
+    },
     /// Permanently delete everything in a Spam or Trash folder, or in every
     /// one with that role. Returns {deleted}.
     EmptyMailbox { mailbox_id: Option<Id>, role: Option<MailboxRole> },

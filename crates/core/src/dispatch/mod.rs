@@ -138,10 +138,14 @@ impl Engine {
                 self.require_full()?;
                 ok(json!({ "moved_to_trash": self.delete_mailbox(&mailbox_id, &caller.actor())? }))
             }
-            Command::MarkAllRead { mailbox_id, role } => {
+            Command::MarkAllRead { mailbox_id, role, smart_folder_id } => {
                 self.require_user(caller)?;
                 self.require_full()?;
-                ok(json!({ "message_ids": self.mark_all_read(mailbox_id.as_deref(), role, &caller.actor())? }))
+                let ids = match smart_folder_id {
+                    Some(id) => self.mark_smart_folder_read(caller, &id)?,
+                    None => self.mark_all_read(mailbox_id.as_deref(), role, &caller.actor())?,
+                };
+                ok(json!({ "message_ids": ids }))
             }
             Command::EmptyMailbox { mailbox_id, role } => {
                 self.require_user(caller)?;

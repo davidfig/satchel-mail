@@ -310,6 +310,20 @@ impl Store {
         })
     }
 
+    /// Unread messages in every conversation the filter matches (ignores paging).
+    pub fn unread_ids_in_threads(&self, f: &ThreadFilter) -> Result<Vec<String>> {
+        self.r(|c| {
+            let Some((where_, p)) = Self::thread_where(c, f)? else { return Ok(vec![]) };
+            let sql = format!(
+                "SELECT m.id FROM messages m WHERE m.seen=0 AND m.thread_id IN (SELECT t.id FROM threads t {})",
+                if where_.is_empty() { String::new() } else { format!("WHERE {}", where_.join(" AND ")) }
+            );
+            let mut s = c.prepare(&sql)?;
+            let rows = s.query_map(params_from_iter(p.iter()), |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(rows)
+        })
+    }
+
     pub fn get_thread_summary(&self, id: &str) -> Result<Option<ThreadSummary>> {
         self.r(|c| {
             let Some(mut t) = c.query_row("SELECT * FROM threads WHERE id=?", [id], Self::thread_row).optional()? else { return Ok(None) };

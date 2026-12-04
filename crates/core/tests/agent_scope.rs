@@ -276,7 +276,7 @@ async fn agents_can_never_run_write_commands() {
         Command::Move { message_ids: ids.clone(), mailbox_id: mb.clone() },
         Command::SetFlags { message_ids: ids.clone(), seen: Some(true), flagged: None },
         Command::SetLabels { message_ids: ids.clone(), add: vec![mb.clone()], remove: vec![] },
-        Command::MarkAllRead { mailbox_id: Some(mb.clone()), role: None },
+        Command::MarkAllRead { mailbox_id: Some(mb.clone()), role: None, smart_folder_id: None },
         Command::EmptyMailbox { mailbox_id: None, role: Some(MailboxRole::Junk) },
         Command::MarkSpam { message_ids: ids.clone() },
         Command::CreateEvent { event: event.clone() },

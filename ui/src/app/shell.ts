@@ -35,6 +35,19 @@ const BUILT_IN: { role: MailboxRole; icon: string }[] = [
 const SYNC_ON_FOCUS_EVERY_MS = 30_000;
 
 /** The app frame: sidebar navigation and the current view. */
+/** Mark a mailbox, a role's mailboxes, or a smart folder's conversations read, with undo. */
+async function markAllRead(mailboxId: string | null, role: MailboxRole | null, smartFolderId: string | null) {
+  try {
+    const { message_ids } = await api.markAllRead(mailboxId, role, smartFolderId);
+    if (!message_ids.length) return;
+    toast(`Marked ${message_ids.length} message${message_ids.length === 1 ? '' : 's'} as read`, {
+      action: { label: 'Undo', run: () => void api.setFlags(message_ids, false, null).catch(errorToast) },
+    });
+  } catch (e) {
+    errorToast(e);
+  }
+}
+
 export class Shell {
   private sidebar = h('nav.sidebar', { 'aria-label': 'Navigation' });
   private content = h('main.content');
@@ -110,17 +123,7 @@ export class Shell {
   private sourceMenu(source: MailSource, unread: number): (MenuItem | '-')[] {
     const mb = source.kind === 'mailbox' ? store.mailbox(source.mailbox_id) : undefined;
     const role = source.kind === 'role' ? source.role : null;
-    const markRead = async () => {
-      try {
-        const { message_ids } = await api.markAllRead(mb?.id ?? null, role);
-        if (!message_ids.length) return;
-        toast(`Marked ${message_ids.length} message${message_ids.length === 1 ? '' : 's'} as read`, {
-          action: { label: 'Undo', run: () => void api.setFlags(message_ids, false, null).catch(errorToast) },
-        });
-      } catch (e) {
-        errorToast(e);
-      }
-    };
+    const markRead = () => markAllRead(mb?.id ?? null, role, null);
     // Where "New folder" goes: this account, or the only one.
     const accountId = mb?.account_id ?? (store.state.accounts.length === 1 ? store.state.accounts[0].id : null);
     const kind = mb?.is_label ? 'label' : 'folder';
@@ -283,6 +286,9 @@ export class Shell {
         }, icon('smartFolder', 16), h('span.mb-name', f.name), f.badge !== 'none' && f.count > 0 && h('span.mb-count', String(f.count)));
         contextMenu(el, () => [
           { label: 'Open', icon: 'mailOpen', run: open },
+          // The count is only known when the badge counts unread.
+          { label: 'Mark all as read', icon: 'check', disabled: f.badge === 'unread' && f.count === 0, run: () => void markAllRead(null, null, f.id) },
+          '-',
           { label: 'Edit…', icon: 'draft', run: () => void smartFolderDialog({ folder: f }) },
           { label: 'Move up', disabled: i === 0, run: () => moveSmartFolder(f, -1) },
           { label: 'Move down', disabled: i === folders.length - 1, run: () => moveSmartFolder(f, 1) },

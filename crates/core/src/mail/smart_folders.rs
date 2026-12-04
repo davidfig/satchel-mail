@@ -44,6 +44,17 @@ impl Engine {
         self.store.count_threads(&filter)
     }
 
+    /// Mark every unread message in the conversations a smart folder lists
+    /// as read. Returns the ids that changed, for undo.
+    pub(crate) fn mark_smart_folder_read(&self, caller: &Caller, id: &str) -> Result<Vec<String>> {
+        let q = ThreadQuery { smart_folder_id: Some(id.to_string()), ..Default::default() };
+        let mut filter = self.thread_filter(caller, &q)?;
+        filter.has_unread = true;
+        let ids = self.store.unread_ids_in_threads(&filter)?;
+        self.set_flags(&ids, Some(true), None, &caller.actor())?;
+        Ok(ids)
+    }
+
     /// Only the user changes smart folders (agents read them).
     fn may_change(&self, caller: &Caller) -> Result<()> {
         self.require_user(caller)?;
