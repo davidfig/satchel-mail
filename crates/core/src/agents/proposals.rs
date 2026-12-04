@@ -191,9 +191,9 @@ impl Engine {
                 if !event.attendees.is_empty() {
                     warnings.push(format!("Sends invitations to {}", event.attendees.iter().map(|a| a.email.as_str()).collect::<Vec<_>>().join(", ")));
                 }
-                format!("New event: {} ({})", event.title, event.start.format("%a %b %-d %H:%M UTC"))
+                format!("New event: {} ({})", event.title, event.start.format(WHEN))
             }
-            ProposalAction::UpdateEvent { event } => {
+            ProposalAction::UpdateEvent { event, occurrence } => {
                 self.check_calendar_access(&caller)?;
                 let id = event.id.clone().ok_or_else(|| invalid("event id required"))?;
                 let stored = self.store.get_event(&id)?.ok_or_else(|| not_found("event"))?;
@@ -207,18 +207,46 @@ impl Engine {
                     return Err(invalid("an event's UID can't be changed"));
                 }
                 versions.insert(format!("event:{id}"), stored.version);
-                let old = crate::calendar::get_event(&self.store, &id)?.ok_or_else(|| not_found("event"))?;
+                let old = match occurrence {
+                    Some(o) => self.check_occurrence(&id, o)?,
+                    None => crate::calendar::get_event(&self.store, &id)?.ok_or_else(|| not_found("event"))?,
+                };
                 warnings.extend(event_change_warnings(&old, event));
-                format!("Change event: {} ({})", event.title, event.start.format("%a %b %-d %H:%M UTC"))
+                let when = event.start.format(WHEN);
+                match occurrence {
+                    None => format!("Change event: {} ({when})", event.title),
+                    Some(o) => {
+                        if o.scope == RecurrenceScope::Following {
+                            warnings.push(format!("Splits the series: from {} on it becomes a new repeating event", o.recurrence_id.format(WHEN)));
+                        }
+                        if o.scope == RecurrenceScope::This && event.rrule != old.rrule {
+                            warnings.push("Changes how it repeats, which one occurrence can't; only this occurrence changes".into());
+                        }
+                        format!("Change event: {} ({when}), {}", event.title, scope_words(o))
+                    }
+                }
             }
-            ProposalAction::CancelEvent { event_id } => {
+            ProposalAction::CancelEvent { event_id, occurrence } => {
                 self.check_calendar_access(&caller)?;
                 let stored = self.store.get_event(event_id)?.ok_or_else(|| not_found("event"))?;
                 self.check_account(&caller, &stored.account_id, "event")?;
                 versions.insert(format!("event:{event_id}"), stored.version);
-                let title = crate::calendar::get_event(&self.store, event_id)?.map(|e| e.title).unwrap_or_default();
-                warnings.push("Deletes the event (and notifies attendees if you organize it)".into());
-                format!("Cancel event: {title}")
+                match occurrence {
+                    None => {
+                        let title = crate::calendar::get_event(&self.store, event_id)?.map(|e| e.title).unwrap_or_default();
+                        warnings.push("Deletes the event (and notifies attendees if you organize it)".into());
+                        format!("Cancel event: {title}")
+                    }
+                    Some(o) => {
+                        let title = self.check_occurrence(event_id, o)?.title;
+                        warnings.push(match o.scope {
+                            RecurrenceScope::All => "Deletes every occurrence of the series (and notifies attendees if you organize it)".into(),
+                            RecurrenceScope::Following => format!("Ends the series before {}", o.recurrence_id.format(WHEN)),
+                            RecurrenceScope::This => "Deletes only this occurrence".into(),
+                        });
+                        format!("Cancel event: {title}, {}", scope_words(o))
+                    }
+                }
             }
             ProposalAction::RespondToInvite { event_id, response } => {
                 self.check_calendar_access(&caller)?;
@@ -336,8 +364,8 @@ impl Engine {
                     msg(m)?;
                 }
             }
-            ProposalAction::UpdateEvent { event } => events.extend(event.id.clone()),
-            ProposalAction::CancelEvent { event_id } | ProposalAction::RespondToInvite { event_id, .. } => events.push(event_id.clone()),
+            ProposalAction::UpdateEvent { event, .. } => events.extend(event.id.clone()),
+            ProposalAction::CancelEvent { event_id, .. } | ProposalAction::RespondToInvite { event_id, .. } => events.push(event_id.clone()),
             ProposalAction::CreateEvent { .. } | ProposalAction::SaveContact { .. } | ProposalAction::MergeContacts { .. } => {}
         }
         for id in events {
@@ -405,10 +433,17 @@ impl Engine {
                     let e = self.create_event(event.clone(), &actor)?;
                     result = json!({ "ok": true, "event_id": e.id });
                 }
-                ProposalAction::UpdateEvent { event } => {
-                    self.update_event(event.clone(), &actor)?;
+                // The same paths as `Command::UpdateEvent` and `DeleteEvent`.
+                ProposalAction::UpdateEvent { event, occurrence } => {
+                    match occurrence {
+                        Some(o) => self.update_occurrence(event.clone(), *o, &actor)?,
+                        None => self.update_event(event.clone(), &actor)?,
+                    };
                 }
-                ProposalAction::CancelEvent { event_id } => self.delete_event(event_id, &actor)?,
+                ProposalAction::CancelEvent { event_id, occurrence } => match occurrence {
+                    Some(o) => self.delete_occurrence(event_id, *o, &actor)?,
+                    None => self.delete_event(event_id, &actor)?,
+                },
                 ProposalAction::RespondToInvite { event_id, response } => self.respond(event_id, *response, &actor)?,
                 ProposalAction::SaveContact { contact } => {
                     let c = self.save_contact(contact.clone(), None, &actor)?;
@@ -477,6 +512,19 @@ impl Engine {
 fn is_plain_mime_type(m: &str) -> bool {
     let token = |t: &str| !t.is_empty() && t.len() <= 127 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"!#$&-^_.+".contains(&b));
     m.split_once('/').is_some_and(|(t, s)| token(t) && token(s))
+}
+
+/// How times read in proposal summaries.
+const WHEN: &str = "%a %b %-d %H:%M UTC";
+
+/// Which occurrences of a repeating event a proposal is for, for its summary.
+fn scope_words(o: &OccurrenceEdit) -> String {
+    let when = o.recurrence_id.format(WHEN);
+    match o.scope {
+        RecurrenceScope::This => format!("only the occurrence on {when}"),
+        RecurrenceScope::Following => format!("the occurrence on {when} and later ones"),
+        RecurrenceScope::All => "every occurrence".into(),
+    }
 }
 
 /// What an event change does that the user should know before approving:

@@ -115,10 +115,27 @@ pub enum Command {
     ListCalendars,
     SetCalendarVisible { calendar_id: Id, visible: bool },
     ListEvents { from: DateTime<Utc>, to: DateTime<Utc>, calendar_ids: Option<Vec<Id>> },
-    GetEvent { event_id: Id },
+    /// With `recurrence_id`, that occurrence of a repeating event, at its
+    /// own time and with the series' rule: the event to change in an
+    /// `UpdateEvent` with an `occurrence`.
+    GetEvent {
+        event_id: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        recurrence_id: Option<DateTime<Utc>>,
+    },
     CreateEvent { event: Event },
-    UpdateEvent { event: Event },
-    DeleteEvent { event_id: Id },
+    /// With `occurrence`, a change to one occurrence of a repeating event
+    /// (or it and those after it); without, to the event as a whole.
+    UpdateEvent {
+        event: Event,
+        #[serde(default)]
+        occurrence: Option<OccurrenceEdit>,
+    },
+    DeleteEvent {
+        event_id: Id,
+        #[serde(default)]
+        occurrence: Option<OccurrenceEdit>,
+    },
     RespondToInvite { event_id: Id, response: PartStat },
     /// Respond to an invitation received by email (adds it to a calendar or emails a reply).
     RespondToEmailInvite { message_id: Id, response: PartStat },

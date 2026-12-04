@@ -8,16 +8,20 @@ import { fuzzy } from '../lib/fuzzy';
 import { allZones, fromWall, localZone, offsetLabel, offsetMinutes, toWall, zoneCity, zoneLongName } from '../lib/tz';
 import { confirmDialog, errorToast, modal, toast } from '../lib/ui';
 import { store } from '../state';
-import type { Alert, CalEvent, Calendar, PartStat, PlaceSource } from '../types';
+import type { Alert, CalEvent, Calendar, PartStat, PlaceSource, RecurrenceScope } from '../types';
 import { alertsPicker } from './calendar-alerts';
 import { repeatPicker } from './calendar-repeat';
+import { askScope } from './calendar-scope';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 /** Open the editor for `existing`, or for a new event starting at `at`.
- *  `onSaved` runs after the event is created or updated. */
-export function editEvent(calendars: Calendar[], existing: CalEvent | null, onSaved: () => void, at?: Date, allDay = false) {
+ *  `onSaved` runs after the event is created or updated. `occurrence` is the
+ *  `recurrence_id` when `existing` is one occurrence of a repeating event (its
+ *  start and end are that occurrence's): saving asks how far the change
+ *  reaches (0087). */
+export function editEvent(calendars: Calendar[], existing: CalEvent | null, onSaved: () => void, at?: Date, allDay = false, occurrence?: string) {
   const writable = calendars.filter((c) => !c.read_only);
   if (!writable.length) {
     toast('No writable calendars. Add an account with calendar access first.', { kind: 'error' });
@@ -150,8 +154,15 @@ export function editEvent(calendars: Calendar[], existing: CalEvent | null, onSa
       attendees,
       alerts: alerts.value(),
     } as CalEvent;
+    let scope: RecurrenceScope | null = null;
+    if (existing && occurrence) {
+      // A changed repeat rule can't apply to one occurrence alone.
+      scope = await askScope('change', ev.rrule === existing.rrule);
+      if (!scope) return;
+    }
     try {
-      if (existing) await api.updateEvent(ev);
+      if (existing && occurrence && scope) await api.updateEvent(ev, { recurrence_id: occurrence, scope });
+      else if (existing) await api.updateEvent(ev);
       else await api.createEvent(ev);
       m.close();
       onSaved();

@@ -6,7 +6,7 @@ import { h, icon, patch } from '../lib/dom';
 import { displayName, formatAddress, fullDate, parseAddresses, relative, timeRange } from '../lib/format';
 import { errorToast, modal, toast } from '../lib/ui';
 import { store } from '../state';
-import type { CalEvent, Contact, Draft, Proposal, ProposalAction } from '../types';
+import type { CalEvent, Contact, Draft, OccurrenceEdit, Proposal, ProposalAction } from '../types';
 import { agentPromptBlock } from './agent-prompt';
 import { openComposer, sendWithUndo } from './mail/composer';
 import { eventRepeatText } from '../lib/repeat-text';
@@ -193,13 +193,20 @@ export class ReviewView {
       case 'create_event':
         return eventPreview(a.event);
       case 'update_event': {
-        const before = a.event.id ? await api.getEvent(a.event.id).catch(() => null) : null;
-        return h('div.event-diff', before && h('div.before', h('span.muted.small', 'Now'), eventPreview(before)), h('div.after', h('span.muted.small', 'Proposed'), eventPreview(a.event)));
+        const o = a.occurrence;
+        const before = a.event.id ? await api.getEvent(a.event.id, o?.recurrence_id).catch(() => null) : null;
+        return h('div',
+          o && scopeLine(o),
+          h('div.event-diff', before && h('div.before', h('span.muted.small', 'Now'), eventPreview(before)), h('div.after', h('span.muted.small', 'Proposed'), eventPreview(a.event))));
       }
       case 'cancel_event':
       case 'respond_to_invite': {
-        const ev = await api.getEvent(a.event_id).catch(() => null);
-        return h('div', a.type === 'respond_to_invite' && h('p', 'Response: ', h('strong', a.response.replace('_', ' '))), ev ? eventPreview(ev) : h('p.muted', 'Event no longer exists.'));
+        const o = a.type === 'cancel_event' ? a.occurrence : null;
+        const ev = await api.getEvent(a.event_id, o?.recurrence_id).catch(() => null);
+        return h('div',
+          a.type === 'respond_to_invite' && h('p', 'Response: ', h('strong', a.response.replace('_', ' '))),
+          o && scopeLine(o),
+          ev ? eventPreview(ev) : h('p.muted', o ? 'That occurrence no longer exists.' : 'Event no longer exists.'));
       }
       case 'save_contact': {
         const before = a.contact.id ? await api.getContact(a.contact.id).catch(() => null) : null;
@@ -297,8 +304,8 @@ function approveHint(a: ProposalAction): string {
     case 'mark_read': return `Mark ${msgs} as ${a.seen ? 'read' : 'unread'}`;
     case 'flag': return `${a.flagged ? 'Flag' : 'Unflag'} ${msgs}`;
     case 'create_event': return 'Add this event to your calendar';
-    case 'update_event': return 'Change the event as shown';
-    case 'cancel_event': return 'Cancel this event';
+    case 'update_event': return a.occurrence ? `Change ${scopeText(a.occurrence)} as shown` : 'Change the event as shown';
+    case 'cancel_event': return a.occurrence ? `Cancel ${scopeText(a.occurrence)}` : 'Cancel this event';
     case 'respond_to_invite': return `Reply "${a.response.replace('_', ' ')}" to this invitation`;
     case 'save_contact': return 'Save this contact';
     case 'merge_contacts': return `Merge these ${a.contact_ids.length} contacts into the first`;
@@ -313,6 +320,20 @@ export function contactPreview(c: Contact): HTMLElement {
     (c.title || c.organization) && h('div.muted.small', [c.title, c.organization].filter(Boolean).join(', ')),
     c.birthday && h('div.muted.small', `Birthday: ${c.birthday}`),
     c.notes && h('p.small', c.notes));
+}
+
+/** Which occurrences of a repeating event a proposal is for (0087). */
+function scopeText(o: OccurrenceEdit): string {
+  const when = fullDate(o.recurrence_id);
+  switch (o.scope) {
+    case 'this': return `only the occurrence on ${when}`;
+    case 'following': return `the occurrence on ${when} and every one after it`;
+    case 'all': return 'every occurrence of the series';
+  }
+}
+
+function scopeLine(o: OccurrenceEdit): HTMLElement {
+  return h('p', icon('refresh', 14), ' Repeating event: applies to ', h('strong', scopeText(o)));
 }
 
 export function eventPreview(e: CalEvent): HTMLElement {

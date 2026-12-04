@@ -7,6 +7,8 @@ pub(crate) use alert_sync::{learn_alarm_state, showing_alerts};
 pub use alert_sync::ShowingAlert;
 pub use alerts::{alert_id, parse_alert_id};
 mod events;
+mod occurrences;
+pub use occurrences::occurrence_event;
 mod invites;
 mod places;
 
@@ -111,7 +113,11 @@ pub fn occurrences(store: &Store, from: DateTime<Utc>, to: DateTime<Utc>, calend
                     if ev.status == EventStatus::Cancelled {
                         continue;
                     }
-                    out.push(Occurrence { event: ev, start, end, color: color.clone() });
+                    let recurrence_id = match idx {
+                        Some(i) => overrides[i].1.recurrence_id.as_ref().map(|r| r.to_utc()),
+                        None => m.rrule.is_some().then_some(start),
+                    };
+                    out.push(Occurrence { event: ev, start, end, color: color.clone(), recurrence_id });
                 }
             }
             None => {
@@ -121,7 +127,7 @@ pub fn occurrences(store: &Store, from: DateTime<Utc>, to: DateTime<Utc>, calend
                     if end > from && start < to {
                         let mut ev = o.to_event(&cal_id, owner.as_deref());
                         ev.id = Some(s.id.clone());
-                        out.push(Occurrence { event: ev, start, end, color: color.clone() });
+                        out.push(Occurrence { event: ev, start, end, color: color.clone(), recurrence_id: None });
                     }
                 }
             }

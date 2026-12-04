@@ -99,6 +99,31 @@ pub(crate) fn thread_messages(store: &Store, thread_id: &str) -> Result<Vec<Stri
 }
 
 /// An event in an account the AI folder shares.
+/// `occurrence:` (the time AGENDA.md gives after "occurrence") and
+/// `scope:` (this, following or all; this if left out): which occurrences of
+/// a repeating event a proposal is for (0087).
+pub(crate) fn occurrence_edit(fm: &FrontMatter) -> Result<Option<OccurrenceEdit>> {
+    let scope = match fm.str("scope").map(|s| s.trim().to_lowercase().replace(['-', ' '], "_")) {
+        None => None,
+        Some(s) => Some(match s.as_str() {
+            "this" | "one" | "only_this" | "this_event" => RecurrenceScope::This,
+            "following" | "this_and_following" | "and_following" => RecurrenceScope::Following,
+            "all" | "series" | "all_events" => RecurrenceScope::All,
+            other => bail!("scope: expected this, following or all, got {other:?}"),
+        }),
+    };
+    let Some(t) = fm.str("occurrence") else {
+        if scope.is_some() {
+            bail!("`scope:` needs `occurrence:` (the time AGENDA.md gives after `occurrence`)");
+        }
+        return Ok(None);
+    };
+    let recurrence_id = DateTime::parse_from_rfc3339(t.trim())
+        .map_err(|_| anyhow!("occurrence: expected the time AGENDA.md gives after `occurrence` (RFC 3339), got {t:?}"))?
+        .with_timezone(&Utc);
+    Ok(Some(OccurrenceEdit { recurrence_id, scope: scope.unwrap_or(RecurrenceScope::This) }))
+}
+
 pub(crate) fn event(store: &Store, id: &str) -> Result<Event> {
     let shared = shared_accounts(store);
     if !store.get_event(id)?.is_some_and(|e| is_shared(&shared, &e.account_id)) {

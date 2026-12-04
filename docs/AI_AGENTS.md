@@ -63,7 +63,10 @@ Monday at 10 works for me — see you then.
 Actions: `reply`, `draft`, `archive`, `move`, `labels`, `mark_read`,
 `mark_unread`, `flag`, `unflag`, `create_event`, `update_event`,
 `cancel_event`, `respond_to_invite`, `save_contact`. `~/Satchel/README.md`
-lists each one's fields; agents should read it first.
+lists each one's fields; agents should read it first. `update_event` and
+`cancel_event` take an optional `occurrence:` (the time AGENDA.md gives a
+repeating event's occurrence) and `scope:` (`this`, `following` or `all`)
+to act on one occurrence of a series rather than all of it (0087).
 
 Contacts can also be changed by editing a person's file in
 `contacts/people/`, or added by creating one. Satchel turns the edit into a
@@ -115,7 +118,9 @@ get no smart folders; returns the `total` matching and a page of threads),
 
 Propose: `propose_reply`, `propose_draft`, `propose_archive`, `propose_move`,
 `propose_labels`, `propose_mark_read`, `propose_flag`, `propose_event`,
-`propose_event_change`, `propose_cancel_event`, `propose_invite_response`,
+`propose_event_change`, `propose_cancel_event` (both take an optional
+`recurrence_id` from `list_events`, and `scope`, to act on one occurrence of
+a repeating event; decision 0087), `propose_invite_response`,
 `propose_contact` (create or change a contact; adding an address to someone
 or renaming them is flagged as a risk in Review), `propose_merge_contacts`
 (the first contact is kept; always flagged as a risk, decision 0045). Agents

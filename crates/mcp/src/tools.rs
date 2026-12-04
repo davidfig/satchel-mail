@@ -15,6 +15,15 @@ pub(crate) fn addr_prop(desc: &str) -> Value {
     json!({ "type": "array", "items": { "type": "string" }, "description": desc })
 }
 
+/// Names one occurrence of a repeating event (0087).
+fn occurrence_prop() -> Value {
+    json!({ "type": "string", "description": "One occurrence of a repeating event: its recurrence_id from list_events (RFC 3339)." })
+}
+
+fn scope_prop() -> Value {
+    json!({ "type": "string", "enum": ["this", "following", "all"], "description": "With recurrence_id: only this occurrence (default), it and every one after it, or the whole series." })
+}
+
 pub(crate) fn rationale_prop() -> Value {
     json!({ "type": "string", "description": "Why you are proposing this, shown to the user." })
 }
@@ -59,8 +68,8 @@ fn all_tools() -> Vec<Tool> {
         ro(Tool::new("get_message", "Read one message (plain text body, headers, attachment list).", schema(json!({ "message_id": { "type": "string" } }), &["message_id"]))),
         ro(Tool::new("get_attachment", "Read an attachment, if the user allowed attachments for this agent. Text attachments are returned as text.", schema(json!({ "message_id": { "type": "string" }, "attachment_id": { "type": "string" } }), &["message_id", "attachment_id"]))),
         ro(Tool::new("list_calendars", "List calendars.", schema(json!({}), &[]))),
-        ro(Tool::new("list_events", "List event occurrences in a time range (recurrences expanded). Dates are RFC 3339.", schema(json!({ "from": { "type": "string" }, "to": { "type": "string" }, "calendar_ids": ids_prop("Limit to these calendars.") }), &["from", "to"]))),
-        ro(Tool::new("get_event", "Get one event (the series master for recurring events).", schema(json!({ "event_id": { "type": "string" } }), &["event_id"]))),
+        ro(Tool::new("list_events", "List event occurrences in a time range (recurrences expanded). Dates are RFC 3339. Each occurrence of a repeating event has a recurrence_id, which names it in get_event, propose_event_change and propose_cancel_event.", schema(json!({ "from": { "type": "string" }, "to": { "type": "string" }, "calendar_ids": ids_prop("Limit to these calendars.") }), &["from", "to"]))),
+        ro(Tool::new("get_event", "Get one event (the series master for recurring events, or with recurrence_id that one occurrence).", schema(json!({ "event_id": { "type": "string" }, "recurrence_id": occurrence_prop() }), &["event_id"]))),
         ro(Tool::new("find_free_time", "Find free slots on weekdays within working hours.", schema(json!({
             "from": { "type": "string" }, "to": { "type": "string" },
             "duration_minutes": { "type": "integer", "minimum": 5 },
@@ -99,12 +108,13 @@ fn all_tools() -> Vec<Tool> {
             "attendees": addr_prop("Invitees (they receive invitations once the user approves)."),
             "source_thread_ids": src, "rationale": rationale_prop()
         }), &["calendar_id", "title", "start", "end", "rationale"])),
-        Tool::new("propose_event_change", "Propose changing an existing event. Omit fields you don't want to change.", schema(json!({
+        Tool::new("propose_event_change", "Propose changing an existing event. Omit fields you don't want to change. For a repeating event, give recurrence_id to change one occurrence (and scope to reach further); without it the whole series changes.", schema(json!({
             "event_id": { "type": "string" }, "title": { "type": "string" }, "start": { "type": "string" }, "end": { "type": "string" },
             "description": { "type": "string" }, "location": { "type": "string" }, "timezone": { "type": "string" },
+            "recurrence_id": occurrence_prop(), "scope": scope_prop(),
             "source_thread_ids": src, "rationale": rationale_prop()
         }), &["event_id", "rationale"])),
-        Tool::new("propose_cancel_event", "Propose cancelling (deleting) an event.", schema(json!({ "event_id": { "type": "string" }, "source_thread_ids": src, "rationale": rationale_prop() }), &["event_id", "rationale"])),
+        Tool::new("propose_cancel_event", "Propose cancelling (deleting) an event. For a repeating event, give recurrence_id to cancel one occurrence (and scope to reach further); without it the whole series goes.", schema(json!({ "event_id": { "type": "string" }, "recurrence_id": occurrence_prop(), "scope": scope_prop(), "source_thread_ids": src, "rationale": rationale_prop() }), &["event_id", "rationale"])),
         Tool::new("propose_invite_response", "Propose accepting, declining or tentatively accepting an invitation.", schema(json!({ "event_id": { "type": "string" }, "response": { "type": "string", "enum": ["accept", "decline", "tentative"] }, "source_thread_ids": src, "rationale": rationale_prop() }), &["event_id", "response", "rationale"])),
         ro(Tool::new("search_contacts", "Search the user's contacts by name, address, phone or organization (omit query to list them).", schema(json!({ "query": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 500 } }), &[]))),
         ro(Tool::new("get_contact", "Get one contact with all its addresses.", schema(json!({ "contact_id": { "type": "string" } }), &["contact_id"]))),

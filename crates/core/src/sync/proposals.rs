@@ -250,13 +250,13 @@ fn map_action(a: &ProposalAction, f: &mut dyn FnMut(Kind, &str) -> Result<Option
             event.id = None;
             one(Kind::Calendar, &mut event.calendar_id)?;
         }
-        ProposalAction::UpdateEvent { event } => {
+        ProposalAction::UpdateEvent { event, .. } => {
             one(Kind::Calendar, &mut event.calendar_id)?;
             if let Some(id) = &mut event.id {
                 one(Kind::Event, id)?;
             }
         }
-        ProposalAction::CancelEvent { event_id } | ProposalAction::RespondToInvite { event_id, .. } => one(Kind::Event, event_id)?,
+        ProposalAction::CancelEvent { event_id, .. } | ProposalAction::RespondToInvite { event_id, .. } => one(Kind::Event, event_id)?,
         ProposalAction::SaveContact { .. } | ProposalAction::MergeContacts { .. } => return Ok(None),
     }
     Ok((!missing).then_some(a))

@@ -8,6 +8,7 @@ import { bind, confirmDialog, contextMenu, errorToast, modal, toast } from '../l
 import { store } from '../state';
 import type { CalEvent, Calendar, Occurrence, PartStat } from '../types';
 import { editEvent } from './calendar-editor';
+import { askScope } from './calendar-scope';
 import { overflowMenu } from '../lib/overflow';
 import { lockWheelAxis, swipePager } from '../lib/swipe';
 import { calendarMenu, eventMenu, slotMenu } from './calendar-menus';
@@ -101,9 +102,9 @@ export class CalendarView {
   private fitHead: () => void;
   private act: CalendarActions = {
     details: (o) => this.details(o),
-    editEvent: (o) => void api.getEvent(o.event.id!).then((full) => this.edit(full), errorToast),
+    editEvent: (o) => this.editOccurrence(o),
     respond: (o, r) => void this.respond(o.event, r),
-    deleteEvent: (o) => void this.deleteEvent(o.event),
+    deleteEvent: (o) => void this.deleteEvent(o),
     newEvent: (at, allDay) => this.edit(null, at, allDay),
     openDay: (d) => this.openDay(d),
     setVisible: (visible) => void this.setVisible(visible),
@@ -576,12 +577,12 @@ export class CalendarView {
           !cal?.read_only && h('button.danger', {
             on: {
               click: async () => {
-                if (await this.deleteEvent(e)) m.close();
+                if (await this.deleteEvent(o)) m.close();
               },
             },
           }, 'Delete'),
           h('span.spacer'),
-          !cal?.read_only && h('button.primary', { on: { click: async () => { m.close(); const full = await api.getEvent(e.id!); this.edit(full); } } }, 'Edit')),
+          !cal?.read_only && h('button.primary', { on: { click: () => { m.close(); this.editOccurrence(o); } } }, 'Edit')),
       });
   }
 
@@ -597,11 +598,15 @@ export class CalendarView {
     }
   }
 
-  /** Delete after asking; true when it was deleted. */
-  private async deleteEvent(e: CalEvent): Promise<boolean> {
-    if (!(await confirmDialog('Delete event?', e.rrule ? 'This deletes every occurrence of this repeating event.' : `Delete “${e.title}”?`, 'Delete', true))) return false;
+  /** Delete after asking (for a repeating event, which occurrences); true
+   *  when it was deleted. */
+  private async deleteEvent(o: Occurrence): Promise<boolean> {
+    const e = o.event;
+    const rid = o.recurrence_id;
+    const scope = rid ? await askScope('delete') : null;
+    if (rid ? !scope : !(await confirmDialog('Delete event?', `Delete “${e.title}”?`, 'Delete', true))) return false;
     try {
-      await api.deleteEvent(e.id!);
+      await api.deleteEvent(e.id!, rid && scope ? { recurrence_id: rid, scope } : undefined);
       void this.load();
       return true;
     } catch (err) {
@@ -619,7 +624,15 @@ export class CalendarView {
     void this.load();
   }
 
-  private edit(existing: CalEvent | null, at?: Date, allDay = false) {
-    editEvent(this.calendars, existing, () => void this.load(), at, allDay);
+  private edit(existing: CalEvent | null, at?: Date, allDay = false, occurrence?: string) {
+    editEvent(this.calendars, existing, () => void this.load(), at, allDay, occurrence);
+  }
+
+  /** Edit an event; an occurrence of a repeating one opens as itself, at its
+   *  own time, and saving asks how far the change reaches (0087). */
+  private editOccurrence(o: Occurrence) {
+    const rid = o.recurrence_id;
+    if (rid) this.edit({ ...o.event, start: o.start, end: o.end }, undefined, false, rid);
+    else void api.getEvent(o.event.id!).then((full) => this.edit(full), errorToast);
   }
 }

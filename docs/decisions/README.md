@@ -91,3 +91,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0084 | [Agents can replace or withdraw their own waiting proposals](0084-agents-replace-and-withdraw-proposals.md) | Accepted |
 | 0085 | [Trust Outlook.com's `mx.microsoft.com` results, and read iCloud's per-check headers](0085-trust-outlook-mx-microsoft-com.md) | Accepted |
 | 0086 | [Alert dismissals and snoozes are shared through the calendar account](0086-shared-alert-dismissals.md) | Accepted |
+| 0087 | [Change or delete one occurrence of a repeating event](0087-change-one-occurrence-of-a-repeating-event.md) | Accepted |

@@ -129,3 +129,55 @@ fn alarm_state_is_set_on_the_master_only() {
     // No alarm that many minutes before: unchanged.
     assert_eq!(set_alarm_state(&out, 30, AlarmState::default()), out);
 }
+
+#[test]
+fn exclude_one_occurrence_keeps_the_rest() {
+    let jan19 = Utc.with_ymd_and_hms(2026, 1, 19, 14, 0, 0).unwrap();
+    let jan26 = Utc.with_ymd_and_hms(2026, 1, 26, 14, 0, 0).unwrap();
+    // The moved Jan 19 goes with its override; Jan 26 is a plain EXDATE.
+    let out = exclude_occurrence(&exclude_occurrence(ICS, jan19), jan26);
+    assert!(out.contains("EXDATE;TZID=America/New_York:20260126T090000\r\n"), "{out}");
+    assert!(!out.contains("RECURRENCE-ID"), "{out}");
+    assert!(out.contains("SEQUENCE:2"));
+    assert!(out.contains("BEGIN:VALARM"), "alarms survive");
+    let c = parse(&out);
+    let occ = expand(&c.events[0], &c.events[1..], Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(), Utc.with_ymd_and_hms(2026, 2, 10, 0, 0, 0).unwrap());
+    let days: Vec<String> = occ.iter().map(|o| o.0.format("%d").to_string()).collect();
+    assert_eq!(days, ["05", "02", "09"]);
+}
+
+#[test]
+fn replace_an_override() {
+    let jan19 = Utc.with_ymd_and_hms(2026, 1, 19, 14, 0, 0).unwrap();
+    let block = "BEGIN:VEVENT\r\nUID:abc\r\nRECURRENCE-ID;TZID=America/New_York:20260119T090000\r\nDTSTART;TZID=America/New_York:20260119T130000\r\nDTEND;TZID=America/New_York:20260119T133000\r\nSUMMARY:Later\r\nEND:VEVENT";
+    let c = parse(&put_override(ICS, jan19, block));
+    assert_eq!(c.events.len(), 2);
+    assert_eq!(c.events[1].summary, "Later");
+}
+
+#[test]
+fn end_a_series_early() {
+    let jan19 = Utc.with_ymd_and_hms(2026, 1, 19, 14, 0, 0).unwrap();
+    let out = end_series_before(ICS, jan19);
+    let c = parse(&out);
+    assert_eq!(c.events.len(), 1, "the override from Jan 19 on is gone");
+    assert_eq!(c.events[0].rrule.as_deref(), Some("FREQ=WEEKLY;BYDAY=MO;UNTIL=20260119T135959Z"));
+    assert_eq!(c.events[0].exdates.len(), 1, "an earlier EXDATE stays");
+    let occ = expand(&c.events[0], &[], Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(), Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap());
+    assert_eq!(occ.len(), 1, "Jan 5 only (Jan 12 was cancelled)");
+    // Counting for the new series: Jan 5 and the cancelled Jan 12 came first.
+    assert_eq!(occurrences_before(&parse(ICS).events[0], jan19), 2);
+    assert_eq!(with_count("FREQ=WEEKLY;COUNT=10", 8), "FREQ=WEEKLY;COUNT=8");
+    assert_eq!(rule_count("FREQ=WEEKLY;BYDAY=MO;COUNT=10"), Some(10));
+    // All-day series end on the day before.
+    let day = IcalTime::Date(NaiveDate::from_ymd_opt(2026, 1, 5).unwrap());
+    assert_eq!(rule_ending_before("FREQ=DAILY;UNTIL=20270101", &day, Utc.with_ymd_and_hms(2026, 1, 9, 0, 0, 0).unwrap()), "FREQ=DAILY;UNTIL=20260108");
+}
+
+#[test]
+fn recurrence_id_matches_the_start() {
+    let t = Utc.with_ymd_and_hms(2026, 1, 19, 14, 0, 0).unwrap();
+    assert_eq!(time_like("RECURRENCE-ID", &IcalTime::Zoned(t.naive_utc(), "America/New_York".into()), t), "RECURRENCE-ID;TZID=America/New_York:20260119T090000");
+    assert_eq!(time_like("RECURRENCE-ID", &IcalTime::Utc(t), t), "RECURRENCE-ID:20260119T140000Z");
+    assert_eq!(time_like("EXDATE", &IcalTime::Date(t.date_naive()), t), "EXDATE;VALUE=DATE:20260119");
+}

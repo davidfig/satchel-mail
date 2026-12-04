@@ -1,4 +1,4 @@
-import type { CalEvent, PartStat } from './calendar';
+import type { CalEvent, OccurrenceEdit, PartStat } from './calendar';
 import type { Id, ISODate } from './common';
 import type { Contact } from './contacts';
 import type { Draft } from './mail';
@@ -11,8 +11,9 @@ export type ProposalAction =
   | { type: 'mark_read'; message_ids: Id[]; seen: boolean }
   | { type: 'flag'; message_ids: Id[]; flagged: boolean }
   | { type: 'create_event'; event: CalEvent }
-  | { type: 'update_event'; event: CalEvent }
-  | { type: 'cancel_event'; event_id: Id }
+  /** With `occurrence`, only that occurrence of a repeating event (or it and those after it, or the series from it). */
+  | { type: 'update_event'; event: CalEvent; occurrence?: OccurrenceEdit | null }
+  | { type: 'cancel_event'; event_id: Id; occurrence?: OccurrenceEdit | null }
   | { type: 'respond_to_invite'; event_id: Id; response: PartStat }
   | { type: 'save_contact'; contact: Contact }
   /** The first contact is kept; the others are merged into it. */

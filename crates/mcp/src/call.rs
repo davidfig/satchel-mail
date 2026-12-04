@@ -23,6 +23,21 @@ impl SatchelMcp {
             let v = req(k)?;
             chrono::DateTime::parse_from_rfc3339(&v).map(|d| d.with_timezone(&chrono::Utc)).map_err(|_| format!("`{k}` must be an RFC 3339 date-time"))
         };
+        // `recurrence_id` (from list_events) and `scope`: one occurrence of a repeating event (0087).
+        let recurrence_id = || a.get("recurrence_id").map(|_| date("recurrence_id")).transpose();
+        let occurrence = || -> Result<Option<OccurrenceEdit>, String> {
+            let scope = match s("scope").as_deref() {
+                None | Some("this") => RecurrenceScope::This,
+                Some("following") => RecurrenceScope::Following,
+                Some("all") => RecurrenceScope::All,
+                Some(_) => return Err("`scope` must be this, following or all".into()),
+            };
+            match recurrence_id()? {
+                Some(recurrence_id) => Ok(Some(OccurrenceEdit { recurrence_id, scope })),
+                None if a.get("scope").is_some() => Err("`scope` needs `recurrence_id` (from list_events)".into()),
+                None => Ok(None),
+            }
+        };
         let rationale = s("rationale").unwrap_or_default();
         let replaces = s("replaces");
         let propose = |action: ProposalAction, sources: Vec<String>| match replaces.clone() {
@@ -78,7 +93,7 @@ impl SatchelMcp {
             "get_attachment" => self.run(Command::GetAttachment { message_id: req("message_id")?, attachment_id: req("attachment_id")? }).await,
             "list_calendars" => self.run(Command::ListCalendars).await,
             "list_events" => self.run(Command::ListEvents { from: date("from")?, to: date("to")?, calendar_ids: a.get("calendar_ids").map(|_| ids("calendar_ids")).transpose()? }).await,
-            "get_event" => self.run(Command::GetEvent { event_id: req("event_id")? }).await,
+            "get_event" => self.run(Command::GetEvent { event_id: req("event_id")?, recurrence_id: recurrence_id()? }).await,
             "find_free_time" => {
                 self.run(Command::FindFreeTime {
                     from: date("from")?,
@@ -160,7 +175,9 @@ impl SatchelMcp {
             }
             "propose_event_change" => {
                 let event_id = req("event_id")?;
-                let cur = self.run(Command::GetEvent { event_id }).await?;
+                let occurrence = occurrence()?;
+                // Fields left out keep the occurrence's own values, not the series'.
+                let cur = self.run(Command::GetEvent { event_id, recurrence_id: occurrence.map(|o| o.recurrence_id) }).await?;
                 let mut event: Event = serde_json::from_value(cur).map_err(|e| e.to_string())?;
                 if let Some(t) = s("title") {
                     event.title = t;
@@ -180,9 +197,9 @@ impl SatchelMcp {
                 if let Some(tz) = s("timezone") {
                     event.timezone = Some(tz);
                 }
-                self.run(propose(ProposalAction::UpdateEvent { event }, ids("source_thread_ids")?)).await
+                self.run(propose(ProposalAction::UpdateEvent { event, occurrence }, ids("source_thread_ids")?)).await
             }
-            "propose_cancel_event" => self.run(propose(ProposalAction::CancelEvent { event_id: req("event_id")? }, ids("source_thread_ids")?)).await,
+            "propose_cancel_event" => self.run(propose(ProposalAction::CancelEvent { event_id: req("event_id")?, occurrence: occurrence()? }, ids("source_thread_ids")?)).await,
             "propose_invite_response" => {
                 let response = match req("response")?.to_lowercase().as_str() {
                     "accept" | "accepted" | "yes" => PartStat::Accepted,

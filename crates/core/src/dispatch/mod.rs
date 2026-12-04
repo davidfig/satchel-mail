@@ -251,21 +251,31 @@ impl Engine {
                 self.check_calendar_access(caller)?;
                 ok(self.list_events(caller, from, to, calendar_ids)?)
             }
-            Command::GetEvent { event_id } => {
+            Command::GetEvent { event_id, recurrence_id } => {
                 self.check_calendar_access(caller)?;
-                ok(self.get_event(caller, &event_id)?)
+                let e = self.get_event(caller, &event_id)?;
+                match recurrence_id {
+                    Some(rid) => ok(crate::calendar::occurrence_event(&self.store, &event_id, rid)?),
+                    None => ok(e),
+                }
             }
             Command::CreateEvent { event } => {
                 self.require_full()?;
                 ok(self.create_event(event, &caller.actor())?)
             }
-            Command::UpdateEvent { event } => {
+            Command::UpdateEvent { event, occurrence } => {
                 self.require_full()?;
-                ok(self.update_event(event, &caller.actor())?)
+                match occurrence {
+                    Some(o) => ok(self.update_occurrence(event, o, &caller.actor())?),
+                    None => ok(self.update_event(event, &caller.actor())?),
+                }
             }
-            Command::DeleteEvent { event_id } => {
+            Command::DeleteEvent { event_id, occurrence } => {
                 self.require_full()?;
-                self.delete_event(&event_id, &caller.actor())?;
+                match occurrence {
+                    Some(o) => self.delete_occurrence(&event_id, o, &caller.actor())?,
+                    None => self.delete_event(&event_id, &caller.actor())?,
+                }
                 ok(json!({ "ok": true }))
             }
             Command::RespondToInvite { event_id, response } => {

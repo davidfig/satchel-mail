@@ -25,6 +25,8 @@ pub struct Fake {
     pub events: Mutex<Vec<(String, String)>>,
     /// `notify` of each calendar delete pushed to the server.
     pub cal_deletes: Mutex<Vec<bool>>,
+    /// Each calendar put: its text and the series' remote id.
+    pub cal_puts: Mutex<Vec<(String, Option<String>)>>,
     /// Alert dismissals and snoozes shared with the server: (minutes
     /// before, whether it was a snooze, the event's iCalendar).
     pub cal_alerts: Mutex<Vec<(i32, bool, String)>>,
@@ -267,7 +269,7 @@ impl CalendarProvider for SharedCal {
         match op {
             CalendarOp::Delete { notify, .. } => self.0.cal_deletes.lock().unwrap().push(*notify),
             CalendarOp::Alert { minutes_before, snoozed_until, ics, .. } => self.0.cal_alerts.lock().unwrap().push((*minutes_before, snoozed_until.is_some(), ics.clone())),
-            CalendarOp::Put { .. } => {}
+            CalendarOp::Put { ics, series_remote_id, .. } => self.0.cal_puts.lock().unwrap().push((ics.clone(), series_remote_id.clone())),
         }
         Ok(ApplyOutcome::default())
     }

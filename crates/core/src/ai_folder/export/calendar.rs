@@ -26,6 +26,10 @@ impl Mirror<'_> {
             if !o.event.location.is_empty() {
                 md.push_str(&format!(" @ {}", one_line(&o.event.location)));
             }
+            // What names this occurrence in a proposal that changes only it.
+            if let Some(rid) = o.recurrence_id {
+                md.push_str(&format!(" (repeats; occurrence `{}`)", rid.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)));
+            }
             if let Some(s) = o.event.my_status {
                 md.push_str(&format!(" (you: {})", satchel_ical::partstat_str(s).to_lowercase()));
             }

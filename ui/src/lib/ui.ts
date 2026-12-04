@@ -197,7 +197,7 @@ export function confirmDialog(title: string, message: string | Node, okLabel = '
 
 /** Like `confirmDialog`, with several ways forward: resolves to the chosen
  *  value, or null for Cancel. The last choice is the primary button. */
-export function chooseDialog<T>(title: string, message: string | Node, choices: { label: string; title: string; value: T }[]): Promise<T | null> {
+export function chooseDialog<T>(title: string, message: string | Node, choices: { label: string; title: string; value: T }[], cancelTitle = 'Don’t open anything'): Promise<T | null> {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v: T | null) => {
@@ -208,7 +208,7 @@ export function chooseDialog<T>(title: string, message: string | Node, choices: 
     };
     const footer = h(
       'div.row.end.wrap',
-      h('button', { title: 'Don’t open anything', on: { click: () => finish(null) } }, 'Cancel'),
+      h('button', { title: cancelTitle, on: { click: () => finish(null) } }, 'Cancel'),
       choices.map((c, i) => h(`button${i === choices.length - 1 ? '.primary' : ''}`, { title: c.title, on: { click: () => finish(c.value) } }, c.label)),
     );
     const m = modal(title, typeof message === 'string' ? h('p', message) : message, { footer, onClose: () => finish(null) });

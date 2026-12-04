@@ -61,11 +61,11 @@ async fn list_alerts(engine: &std::sync::Arc<Engine>) -> Vec<CalendarAlert> {
 }
 
 async fn get(engine: &std::sync::Arc<Engine>, id: &str) -> Event {
-    serde_json::from_value(engine.handle(&Caller::User, Command::GetEvent { event_id: id.into() }).await.unwrap()).unwrap()
+    serde_json::from_value(engine.handle(&Caller::User, Command::GetEvent { event_id: id.into(), recurrence_id: None }).await.unwrap()).unwrap()
 }
 
 async fn update(engine: &std::sync::Arc<Engine>, e: Event) {
-    engine.handle(&Caller::User, Command::UpdateEvent { event: e }).await.unwrap();
+    engine.handle(&Caller::User, Command::UpdateEvent { event: e, occurrence: None }).await.unwrap();
 }
 
 fn stored_ics(engine: &Engine, id: &str) -> String {

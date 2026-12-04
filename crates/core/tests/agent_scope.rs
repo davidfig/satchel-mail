@@ -136,26 +136,26 @@ async fn event_proposals_show_attendee_changes_and_keep_their_uid() {
     // Swapping an attendee says who is invited and who is removed.
     let mut changed = stored.clone();
     changed.attendees[0].email = "eve@evil.test".into();
-    let p = propose(&engine, &a, ProposalAction::UpdateEvent { event: changed.clone() }, vec![]).await.unwrap();
+    let p = propose(&engine, &a, ProposalAction::UpdateEvent { event: changed.clone(), occurrence: None }, vec![]).await.unwrap();
     assert!(p.warnings.iter().any(|w| w == "Sends invitations to eve@evil.test"), "{:?}", p.warnings);
     assert!(p.warnings.iter().any(|w| w == "Removes alice@x.test"), "{:?}", p.warnings);
 
     // A new organizer is called out.
     let mut org = stored.clone();
     org.organizer = Some(Address::new("boss@x.test"));
-    let p = propose(&engine, &a, ProposalAction::UpdateEvent { event: org }, vec![]).await.unwrap();
+    let p = propose(&engine, &a, ProposalAction::UpdateEvent { event: org, occurrence: None }, vec![]).await.unwrap();
     assert!(p.warnings.iter().any(|w| w.contains("organizer") && w.contains("boss@x.test")), "{:?}", p.warnings);
 
     // An unchanged event has no warnings.
     let mut same = stored.clone();
     same.title = "Standup (moved)".into();
-    let p = propose(&engine, &a, ProposalAction::UpdateEvent { event: same }, vec![]).await.unwrap();
+    let p = propose(&engine, &a, ProposalAction::UpdateEvent { event: same, occurrence: None }, vec![]).await.unwrap();
     assert!(p.warnings.is_empty(), "{:?}", p.warnings);
 
     // The UID can't change.
     let mut uid = stored.clone();
     uid.uid = Some("someone-elses-meeting".into());
-    let err = propose(&engine, &a, ProposalAction::UpdateEvent { event: uid }, vec![]).await.unwrap_err();
+    let err = propose(&engine, &a, ProposalAction::UpdateEvent { event: uid, occurrence: None }, vec![]).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidInput);
 
     // A new event never keeps the agent's UID or organizer.
@@ -280,8 +280,8 @@ async fn agents_can_never_run_write_commands() {
         Command::EmptyMailbox { mailbox_id: None, role: Some(MailboxRole::Junk) },
         Command::MarkSpam { message_ids: ids.clone() },
         Command::CreateEvent { event: event.clone() },
-        Command::UpdateEvent { event },
-        Command::DeleteEvent { event_id: "e".into() },
+        Command::UpdateEvent { event, occurrence: None },
+        Command::DeleteEvent { event_id: "e".into(), occurrence: None },
         Command::SetCalendarVisible { calendar_id: cal, visible: false },
         Command::RespondToInvite { event_id: "e".into(), response: PartStat::Accepted },
         Command::Unsubscribe { message_id: msg },
@@ -366,13 +366,13 @@ async fn an_out_of_scope_event_looks_like_a_missing_one() {
     };
 
     // Reading it.
-    let get = |id: &str| engine.handle(&a, Command::GetEvent { event_id: id.into() });
+    let get = |id: &str| engine.handle(&a, Command::GetEvent { event_id: id.into(), recurrence_id: None });
     same(get(&foreign).await.unwrap_err(), get("no-such-event").await.unwrap_err());
 
     // Proposing to change, cancel or answer it.
     for action in [
-        |id: String, e: &Event| ProposalAction::UpdateEvent { event: Event { id: Some(id), ..e.clone() } },
-        |id: String, _: &Event| ProposalAction::CancelEvent { event_id: id },
+        |id: String, e: &Event| ProposalAction::UpdateEvent { event: Event { id: Some(id), ..e.clone() }, occurrence: None },
+        |id: String, _: &Event| ProposalAction::CancelEvent { event_id: id, occurrence: None },
         |id: String, _: &Event| ProposalAction::RespondToInvite { event_id: id, response: PartStat::Accepted },
     ] {
         let real = propose(&engine, &a, action(foreign.clone(), &stored), vec![]).await.unwrap_err();

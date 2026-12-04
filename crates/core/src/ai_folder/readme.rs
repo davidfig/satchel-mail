@@ -114,11 +114,27 @@ user) and optionally `agent:` (your name).
 | move | threads or messages; mailbox (name or path) |
 | labels | threads or messages; add, remove (label names) |
 | create_event | title, start; optional end, calendar, account, location, attendees, all_day, timezone, rrule (body = description) |
-| update_event | event (event_id from AGENDA.md); fields to change |
-| cancel_event | event |
+| update_event | event (event_id from AGENDA.md); fields to change; optional occurrence, scope (see below) |
+| cancel_event | event; optional occurrence, scope |
 | respond_to_invite | event; response: accept, decline or tentative |
 | save_contact | omit contact to add someone; to change one: contact (contact_id from CONTACTS.md or their file); name, emails, add_emails, phones, organization, title, birthday (body = notes) |
 | merge_contacts | contacts: two or more contact_ids from CONTACTS.md; the first is kept and the others are merged into it |
+
+A repeating event shows in AGENDA.md once per occurrence, each with
+`occurrence` and a time. Without `occurrence:`, `update_event` and
+`cancel_event` act on the whole series. With it, they act on that one
+occurrence; add `scope: following` for it and every one after it, or
+`scope: all` for the whole series (a changed time then moves every
+occurrence by as much as this one moved). Fields you leave out keep the
+occurrence's own values.
+
+    ---
+    action: update_event
+    event: <event_id from AGENDA.md>
+    occurrence: 2026-12-08T15:00:00Z
+    start: 2026-12-08T16:00:00Z
+    why: Bob asked to push just this week's standup back an hour
+    ---
 
 Lists can be `[a, b]` or one `- item` per line. Addresses are `bob@x.test` or
 `Bob <bob@x.test>`. Times are RFC 3339 (`2026-11-02T10:00:00-05:00`); a plain

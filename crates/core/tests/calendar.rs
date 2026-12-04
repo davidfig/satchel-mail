@@ -17,11 +17,11 @@ async fn moving_an_event_keeps_its_uid_and_deletes_the_old_copy_silently() {
     engine.handle(&Caller::User, Command::SyncNow { account_id: None }).await.unwrap();
     wait_for(|| !engine.store().events_by_uid(&account, "dentist-1").unwrap().is_empty()).await;
     let old = engine.store().events_by_uid(&account, "dentist-1").unwrap().remove(0);
-    let mut e: Event = serde_json::from_value(engine.handle(&Caller::User, Command::GetEvent { event_id: old.id.clone() }).await.unwrap()).unwrap();
+    let mut e: Event = serde_json::from_value(engine.handle(&Caller::User, Command::GetEvent { event_id: old.id.clone(), recurrence_id: None }).await.unwrap()).unwrap();
 
     let personal = calendar(&engine, "Personal");
     e.calendar_id = personal.clone();
-    let moved: Event = serde_json::from_value(engine.handle(&Caller::User, Command::UpdateEvent { event: e }).await.unwrap()).unwrap();
+    let moved: Event = serde_json::from_value(engine.handle(&Caller::User, Command::UpdateEvent { event: e, occurrence: None }).await.unwrap()).unwrap();
 
     let now = engine.store().events_by_uid(&account, "dentist-1").unwrap();
     assert_eq!(now.len(), 1, "one copy, in the new calendar");
@@ -59,7 +59,7 @@ async fn events_with_guests_stay_in_their_calendar() {
     // Dropping the guests in the same edit doesn't get around it: they were invited.
     e.calendar_id = calendar(&engine, "Personal");
     e.attendees.clear();
-    let err = engine.handle(&Caller::User, Command::UpdateEvent { event: e.clone() }).await.unwrap_err();
+    let err = engine.handle(&Caller::User, Command::UpdateEvent { event: e.clone(), occurrence: None }).await.unwrap_err();
     assert!(err.to_string().contains("guests"), "{err}");
     let uid = e.uid.clone().unwrap();
     let stored = engine.store().events_by_uid(&account, &uid).unwrap();

@@ -13,6 +13,9 @@ pub struct SerializeOpts<'a> {
     pub extra_components: &'a [String],
     /// Raw VALARM blocks to put in the event, after those for `e.alerts`.
     pub alarms: &'a [String],
+    /// A RECURRENCE-ID line (see [`time_like`]): the event is a changed
+    /// occurrence of a series.
+    pub recurrence_id: Option<String>,
 }
 
 
@@ -32,6 +35,9 @@ pub fn serialize(e: &Event, opts: &SerializeOpts) -> String {
     lines.push(format!("UID:{uid}"));
     lines.push(format!("DTSTAMP:{}", fmt_utc(&Utc::now())));
     lines.push(format!("SEQUENCE:{}", opts.sequence));
+    if let Some(r) = &opts.recurrence_id {
+        lines.push(r.clone());
+    }
     lines.push(time_prop("DTSTART", &e.start, e.all_day, e.timezone.as_deref()));
     lines.push(time_prop("DTEND", &e.end, e.all_day, e.timezone.as_deref()));
     lines.push(format!("SUMMARY:{}", escape(&e.title)));

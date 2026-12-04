@@ -100,13 +100,18 @@ pub(crate) fn from_markdown(store: &Store, text: &str) -> Result<DroppedProposal
         "update_event" => {
             let id = fm.str("event").ok_or_else(|| anyhow!("missing `event:` (an event_id from AGENDA.md)"))?;
             let mut e = event(store, id)?;
+            let occurrence = occurrence_edit(&fm)?;
+            // Fields left out keep the occurrence's own values, not the series'.
+            if let Some(o) = &occurrence {
+                e = crate::calendar::occurrence_event(store, id, o.recurrence_id)?;
+            }
             apply_event_fields(&mut e, &fm, body)?;
-            ProposalAction::UpdateEvent { event: e }
+            ProposalAction::UpdateEvent { event: e, occurrence }
         }
         "cancel_event" => {
             let id = fm.str("event").ok_or_else(|| anyhow!("missing `event:`"))?;
             event(store, id)?;
-            ProposalAction::CancelEvent { event_id: id.to_string() }
+            ProposalAction::CancelEvent { event_id: id.to_string(), occurrence: occurrence_edit(&fm)? }
         }
         "respond_to_invite" | "respond" => {
             let response = match fm.str("response").unwrap_or_default().to_lowercase().as_str() {

@@ -15,8 +15,9 @@ impl Engine {
                 let Some(ev) = self.store.get_event(event_id)? else { return Ok(()) };
                 let Some(calendar) = self.store.get_calendar(&ev.calendar_id)? else { return Ok(()) };
                 let remote = (!ev.remote_id.starts_with("local:")).then(|| ev.remote_id.clone());
+                let series_remote_id = self.series_remote_id(&ev)?;
                 let out = cal
-                    .apply(ctx, &CalendarOp::Put { calendar_remote_id: calendar.remote_id.clone(), event_remote_id: remote.clone(), etag: ev.etag.clone(), uid: ev.uid.clone(), ics: ev.ics.clone() })
+                    .apply(ctx, &CalendarOp::Put { calendar_remote_id: calendar.remote_id.clone(), event_remote_id: remote.clone(), etag: ev.etag.clone(), uid: ev.uid.clone(), ics: ev.ics.clone(), series_remote_id })
                     .await?;
                 let rid = out.event_remote_id.or(remote).unwrap_or_else(|| ev.remote_id.clone());
                 self.store.set_event_remote(event_id, &rid, out.event_etag.as_deref())?;
@@ -45,6 +46,22 @@ impl Engine {
         ctx.calendar_changed();
         self.mirror_wake.notify_one();
         Ok(())
+    }
+
+    /// For a row holding only a changed occurrence, the remote id of the
+    /// row holding its series, once the server has it.
+    fn series_remote_id(&self, ev: &crate::store::StoredEvent) -> Result<Option<String>> {
+        let only_override = satchel_ical::parse(&ev.ics).events.iter().all(|e| e.recurrence_id.is_some());
+        if !only_override {
+            return Ok(None);
+        }
+        Ok(self
+            .store
+            .events_by_uid(&ev.account_id, &ev.uid)?
+            .into_iter()
+            .filter(|r| r.calendar_id == ev.calendar_id && r.id != ev.id && !r.remote_id.starts_with("local:"))
+            .find(|r| satchel_ical::parse(&r.ics).events.iter().any(|e| e.recurrence_id.is_none()))
+            .map(|r| r.remote_id))
     }
 
     /// A `cal_alert` op: the event's alarm state as it's stored now (0086).

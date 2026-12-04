@@ -145,7 +145,10 @@ pub struct RemoteCalendar {
 
 #[derive(Debug, Clone)]
 pub enum CalendarOp {
-    Put { calendar_remote_id: String, event_remote_id: Option<String>, etag: Option<String>, uid: String, ics: String },
+    /// `series_remote_id` is set when `ics` is only a changed occurrence
+    /// (RECURRENCE-ID) of a series stored apart from it: the series' remote
+    /// id, for servers that keep occurrences as events of their own (0087).
+    Put { calendar_remote_id: String, event_remote_id: Option<String>, etag: Option<String>, uid: String, ics: String, series_remote_id: Option<String> },
     /// `notify: false` removes an invitation silently: no decline goes to the organizer.
     Delete { calendar_remote_id: String, event_remote_id: String, etag: Option<String>, notify: bool },
     /// Share that an alert was dismissed (`snoozed_until: None`) or snoozed

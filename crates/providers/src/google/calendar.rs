@@ -243,6 +243,15 @@ pub fn ics_to_google(ics: &str) -> Option<Value> {
     Some(body)
 }
 
+/// Google's id for the occurrence of `series` originally at `rid`:
+/// `<series>_<UTC start>`, or `<series>_<date>` for all-day events.
+fn instance_id(series: &str, rid: &satchel_ical::IcalTime) -> String {
+    match rid {
+        satchel_ical::IcalTime::Date(d) => format!("{series}_{}", d.format("%Y%m%d")),
+        r => format!("{series}_{}", r.to_utc().format("%Y%m%dT%H%M%SZ")),
+    }
+}
+
 impl GoogleCalendarProvider {
     pub fn new(creds: CredentialHandle, owner: String) -> Result<Self> {
         Ok(Self { api: api_client(creds)?, owner })
@@ -329,9 +338,29 @@ impl CalendarProvider for GoogleCalendarProvider {
     async fn apply(&self, _ctx: &SyncCtx, op: &CalendarOp) -> Result<ApplyOutcome> {
         let mut out = ApplyOutcome::default();
         match op {
-            CalendarOp::Put { calendar_remote_id, event_remote_id, ics, etag, .. } => {
+            CalendarOp::Put { calendar_remote_id, event_remote_id, ics, etag, series_remote_id, .. } => {
                 let body = ics_to_google(ics).context("invalid event")?;
                 let cal = crate::net::enc(calendar_remote_id);
+                // A changed occurrence is the series' instance at its
+                // original start; a cancelled one is deleted (0087).
+                let rid = satchel_ical::parse(ics).events.first().and_then(|e| e.recurrence_id.clone().map(|r| (r, e.status)));
+                let instance = match (&rid, event_remote_id, series_remote_id) {
+                    (Some((r, _)), None, Some(series)) => Some(instance_id(series, r)),
+                    (Some(_), Some(id), _) => Some(id.clone()),
+                    _ => None,
+                };
+                if let (Some((_, EventStatus::Cancelled)), Some(id)) = (&rid, &instance) {
+                    let url = format!("{GCAL}/calendars/{cal}/events/{}?sendUpdates=all", crate::net::enc(id));
+                    match self.api.send(|h, t| h.delete(&url).bearer_auth(t), "delete occurrence").await {
+                        Ok(_) => {}
+                        Err(e) if e.to_string().contains("HTTP 410") || e.to_string().contains("HTTP 404") => {}
+                        Err(e) => return Err(e),
+                    }
+                    out.event_remote_id = Some(id.clone());
+                    return Ok(out);
+                }
+                anyhow::ensure!(rid.is_none() || instance.is_some(), "the series isn't on the server yet");
+                let event_remote_id = &instance.or_else(|| event_remote_id.clone());
                 let v = match event_remote_id {
                     None => {
                         let organizer = satchel_ical::parse(ics).events.first().and_then(|e| e.organizer.clone());

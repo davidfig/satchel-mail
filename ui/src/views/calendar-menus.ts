@@ -27,7 +27,7 @@ export function eventMenu(act: CalendarActions, o: Occurrence, cal: Calendar | u
     ...(e.my_status
       ? ['-' as const, ...RSVP.map(([r, label]) => ({ label, icon: e.my_status === r ? 'check' : undefined, disabled: e.my_status === r, run: () => act.respond(o, r) }))]
       : []),
-    ...(writable ? ['-' as const, { label: e.rrule ? 'Delete all occurrences' : 'Delete', icon: 'trash', danger: true, run: () => act.deleteEvent(o) }] : []),
+    ...(writable ? ['-' as const, { label: o.recurrence_id ? 'Delete…' : 'Delete', icon: 'trash', danger: true, run: () => act.deleteEvent(o) }] : []),
   ];
 }
 

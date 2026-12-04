@@ -15,8 +15,21 @@ pub enum ProposalAction {
     MarkRead { message_ids: Vec<Id>, seen: bool },
     Flag { message_ids: Vec<Id>, flagged: bool },
     CreateEvent { event: Event },
-    UpdateEvent { event: Event },
-    CancelEvent { event_id: Id },
+    /// With `occurrence`, a change to one occurrence of a repeating event
+    /// (or it and those after it, or the series from it); applied as
+    /// `Command::UpdateEvent` with the same `occurrence` (0087).
+    UpdateEvent {
+        event: Event,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        occurrence: Option<OccurrenceEdit>,
+    },
+    /// Delete an event, or with `occurrence` one occurrence of a repeating
+    /// event (or it and those after it).
+    CancelEvent {
+        event_id: Id,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        occurrence: Option<OccurrenceEdit>,
+    },
     RespondToInvite { event_id: Id, response: PartStat },
     /// Create a contact (no id) or change one. Never deletes.
     SaveContact { contact: Contact },

@@ -118,6 +118,33 @@ pub struct Occurrence {
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
     pub color: String,
+    /// For an occurrence of a repeating event, where the series first put it
+    /// (its RECURRENCE-ID): what names it in an [`OccurrenceEdit`]. Unset
+    /// for events that don't repeat.
+    #[serde(default)]
+    pub recurrence_id: Option<DateTime<Utc>>,
+}
+
+/// Which occurrences of a repeating event a change or delete is for (0087).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecurrenceScope {
+    /// Only this occurrence.
+    This,
+    /// This occurrence and every one after it: the series ends before it,
+    /// and (for a change) a new series starts with it.
+    Following,
+    /// The whole series. A changed time moves every occurrence by as much
+    /// as this one moved.
+    All,
+}
+
+/// One occurrence of a repeating event, and how far a change to it reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OccurrenceEdit {
+    /// The occurrence's `recurrence_id`.
+    pub recurrence_id: DateTime<Utc>,
+    pub scope: RecurrenceScope,
 }
 
 /// Where a place suggestion came from.

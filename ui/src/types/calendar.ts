@@ -69,6 +69,17 @@ export interface Occurrence {
   start: ISODate;
   end: ISODate;
   color: string;
+  /** For an occurrence of a repeating event, where the series first put it:
+   *  what names it in an `OccurrenceEdit`. */
+  recurrence_id?: ISODate | null;
+}
+
+/** Which occurrences of a repeating event a change or delete is for (0087). */
+export type RecurrenceScope = 'this' | 'following' | 'all';
+
+export interface OccurrenceEdit {
+  recurrence_id: ISODate;
+  scope: RecurrenceScope;
 }
 
 export type PlaceSource = 'history' | 'open_street_map' | 'apple_maps';

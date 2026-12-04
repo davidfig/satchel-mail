@@ -13,6 +13,7 @@ mod itip;
 mod lines;
 mod recur;
 mod serialize;
+mod series;
 #[cfg(test)]
 mod tests;
 mod time;
@@ -25,4 +26,5 @@ use lines::*;
 pub use lines::{fold, unfold};
 pub use recur::*;
 pub use serialize::*;
+pub use series::*;
 pub use time::*;
