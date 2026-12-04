@@ -11,6 +11,12 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.24 (2026-12-04)
+
+- A conversation you open in an unread smart folder (or any view searching for unread or flagged mail) now stays in the list while you're in that folder, instead of disappearing as soon as it's marked read. It goes once you leave the folder.
+- Dismissing or snoozing a calendar alert now does so on all your devices, not just the one you clicked it on.
+- Discarding a draft takes it off the list and the Drafts count right away, instead of a minute or two later.
+
 ## 0.1.23 (2026-11-29)
 
 - Newsletters and other mail in Outlook.com and Hotmail accounts no longer get "This might be a scam" link warnings when the sender is genuine. Outlook.com changed how it marks verified mail, and Satchel now recognizes the new form, so images from senders you allow load again too.
