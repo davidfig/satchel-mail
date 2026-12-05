@@ -11,6 +11,10 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.28 (2026-12-05)
+
+- Emails whose plain-text version is really HTML (such as SignUpGenius reminders) now show readable text in the message list instead of raw HTML tags. Summaries already shown that way are fixed the next time Satchel starts.
+
 ## 0.1.27 (2026-12-05)
 
 - HTML messages now show in full after you switch to Calendar, Contacts or Settings and back to Mail. Before, the message you had open was cut off after its first few lines.
