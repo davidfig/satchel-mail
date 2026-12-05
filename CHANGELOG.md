@@ -11,6 +11,10 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.27 (2026-12-05)
+
+- HTML messages now show in full after you switch to Calendar, Contacts or Settings and back to Mail. Before, the message you had open was cut off after its first few lines.
+
 ## 0.1.26 (2026-12-04)
 
 - You can now change or delete just one occurrence of a repeating event. When you save an edit or delete a repeating event, Satchel asks whether it's for this event, this and following events, or all events. Editing an occurrence opens it at its own date, and moving the time for all events moves every occurrence by as much.
