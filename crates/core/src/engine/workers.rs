@@ -171,10 +171,11 @@ impl Engine {
     }
 
     /// Once per database, rebuilds snippets stored before they decoded HTML
-    /// character references. Tried again next start if it fails.
+    /// character references or read HTML sent as plain text. Tried again
+    /// next start if it fails.
     pub(crate) async fn snippet_repair_worker(this: std::sync::Weak<Self>) {
         const KEY: &str = "snippet_repair";
-        const DONE: &str = "entities-v1";
+        const DONE: &str = "html-v2";
         let Some(e) = this.upgrade() else { return };
         let e2 = e.clone();
         let r = tokio::task::spawn_blocking(move || {
@@ -198,15 +199,23 @@ impl Engine {
         }
     }
 
-    /// Rebuild, from the stored copy, each snippet that may hold a literal
-    /// character reference. Returns how many changed.
+    /// Rebuild each snippet that may hold a literal character reference or
+    /// HTML markup: from the stored copy, or from the snippet itself when
+    /// there's no copy. Returns how many changed.
     pub fn repair_snippets(&self) -> Result<usize> {
         let mut n = 0;
-        for (id, old, hash) in self.store.snippets_with_entities()? {
-            // A copy that's missing or unreadable keeps the snippet it has.
-            let Some(parsed) = self.blobs.get(&hash).ok().flatten().as_deref().and_then(satchel_mime::parse) else { continue };
-            if parsed.snippet != old {
-                self.store.set_snippet(&id, &parsed.snippet)?;
+        for (id, old, hash) in self.store.snippets_to_repair()? {
+            let new = match hash {
+                // A copy that's missing or unreadable keeps the snippet it has.
+                Some(hash) => match self.blobs.get(&hash).ok().flatten().as_deref().and_then(satchel_mime::parse) {
+                    Some(parsed) => parsed.snippet,
+                    None => continue,
+                },
+                None if satchel_mime::looks_like_html(&old) => satchel_mime::preview_text(&old),
+                None => continue,
+            };
+            if new != old {
+                self.store.set_snippet(&id, &new)?;
                 n += 1;
             }
         }

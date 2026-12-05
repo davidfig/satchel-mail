@@ -34,12 +34,12 @@ impl Store {
         Ok(())
     }
 
-    /// Messages with a stored copy whose snippet may hold a literal HTML
-    /// character reference, as (id, snippet, blob hash).
-    pub fn snippets_with_entities(&self) -> Result<Vec<(String, String, String)>> {
+    /// Messages whose snippet may hold a literal HTML character reference
+    /// (those with a stored copy) or HTML markup, as (id, snippet, blob hash).
+    pub fn snippets_to_repair(&self) -> Result<Vec<(String, String, Option<String>)>> {
         self.r(|c| {
             let rows = c
-                .prepare("SELECT id, snippet, blob_hash FROM messages WHERE blob_hash IS NOT NULL AND snippet LIKE '%&%;%'")?
+                .prepare("SELECT id, snippet, blob_hash FROM messages WHERE (blob_hash IS NOT NULL AND snippet LIKE '%&%;%') OR ltrim(snippet) LIKE '<%'")?
                 .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)

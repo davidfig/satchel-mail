@@ -29,7 +29,7 @@ pub fn record(m: &Value) -> MessageRecord {
         bcc: addrs(&m["bccRecipients"]),
         reply_to: addrs(&m["replyTo"]),
         date,
-        snippet: m["bodyPreview"].as_str().unwrap_or_default().chars().take(200).collect(),
+        snippet: satchel_mime::truncate_chars(&satchel_mime::preview_text(m["bodyPreview"].as_str().unwrap_or_default()), 200),
         flags: Flags {
             seen: m["isRead"] == true,
             flagged: m["flag"]["flagStatus"] == "flagged",

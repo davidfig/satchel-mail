@@ -28,6 +28,26 @@ fn snippets_decode_entities_and_drop_padding() {
 }
 
 #[test]
+fn html_sent_as_plain_text_reads_as_html() {
+    let markup = r#"<table cellpadding="0" border="0"> <tr><td><p style="font-size:32px">Reminder </p><p>Hi, David! You are signed up.</p></td></tr></table>"#;
+    assert_eq!(make_snippet(markup), "Reminder Hi, David! You are signed up.");
+    // A preview cut off inside a tag.
+    assert_eq!(preview_text(r#"<table cellpadding="0"><tr><td>Hi there</td></tr></table><p style="font"#), "Hi there");
+    assert_eq!(preview_text("<!DOCTYPE html><html><body>Hi</body></html>"), "Hi");
+    // Plain text that only starts with something in angle brackets stays as it is.
+    assert_eq!(preview_text("<bob@x.test> wrote a<b"), "<bob@x.test> wrote a<b");
+    assert_eq!(preview_text("<https://x.test/a> link"), "<https://x.test/a> link");
+    assert_eq!(preview_text("<b>"), "");
+
+    let raw = format!("From: S <s@x.test>\r\nSubject: R\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n{markup}\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>Reminder</p><p>From the HTML part</p>\r\n--b--\r\n");
+    let p = parse(raw.as_bytes()).unwrap();
+    assert_eq!(p.text, "Reminder\n\nFrom the HTML part");
+    assert_eq!(p.snippet, "Reminder From the HTML part");
+    let raw = format!("From: S <s@x.test>\r\nSubject: R\r\nContent-Type: text/plain\r\n\r\n{markup}\r\n");
+    assert_eq!(parse(raw.as_bytes()).unwrap().snippet, "Reminder Hi, David! You are signed up.");
+}
+
+#[test]
 fn html_only_mail_keeps_paragraphs_and_links() {
     let raw = b"From: Carol <carol@x.test>\r\nSubject: Notes\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<div>Hi Alice,</div><div><br></div><div>Here is <b>bold</b> and <a href=\"https://x.test/notes\">the notes</a>.</div><div><br></div><div>Thanks,<br>Carol</div>";
     let p = parse(raw).unwrap();

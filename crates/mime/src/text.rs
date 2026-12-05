@@ -72,12 +72,33 @@ pub fn make_snippet(text: &str) -> String {
 /// One line of readable text for a preview. Plain-text parts and server
 /// previews can hold literal HTML character references (`&zwnj;`, `&#847;`),
 /// so they're decoded with the full HTML table, invisible padding is dropped
-/// and whitespace collapsed. `<` is kept as text: this isn't markup.
+/// and whitespace collapsed. `<` is kept as text, unless the whole thing is
+/// HTML markup some sender put in the plain-text part.
 pub fn preview_text(text: &str) -> String {
     /// A preview needs only the start, even of a very long message.
     const MAX_SCANNED: usize = 64 * 1024;
     let start = &text[..text.floor_char_boundary(MAX_SCANNED)];
-    html_to_text(&start.replace('<', "&lt;")).split_whitespace().collect::<Vec<_>>().join(" ")
+    let text = if looks_like_html(start) { html_to_text(start) } else { html_to_text(&start.replace('<', "&lt;")) };
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether "plain text" is really HTML markup: it opens with a doctype, a
+/// comment or a common HTML tag. Some senders put their HTML in the
+/// text/plain part, which would otherwise show as raw tags.
+pub fn looks_like_html(text: &str) -> bool {
+    const TAGS: &[&str] = &[
+        "html", "head", "body", "meta", "style", "table", "tbody", "tr", "td", "div", "p", "span", "center", "font", "br", "a", "b", "i",
+        "img", "h1", "h2", "h3", "h4", "ul", "ol", "li", "section", "header",
+    ];
+    let t = text.trim_start_matches(|c: char| c.is_whitespace() || is_hidden_char(c));
+    let Some(rest) = t.strip_prefix('<') else { return false };
+    let lower = rest.get(..9).unwrap_or(rest).to_ascii_lowercase();
+    if lower.starts_with("!doctype") || lower.starts_with("!--") {
+        return true;
+    }
+    let name: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    let after = rest[name.len()..].chars().next();
+    TAGS.contains(&name.as_str()) && matches!(after, Some('>' | '/') | Some(' ' | '\t' | '\r' | '\n')) && t.contains('>')
 }
 
 pub fn truncate_chars(s: &str, n: usize) -> String {

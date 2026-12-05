@@ -99,7 +99,7 @@ pub(super) fn record(e: &Value) -> MessageRecord {
         bcc: addresses(&e["bcc"]),
         reply_to: addresses(&e["replyTo"]),
         date,
-        snippet: e["preview"].as_str().unwrap_or_default().to_string(),
+        snippet: satchel_mime::preview_text(e["preview"].as_str().unwrap_or_default()),
         flags: flags_of(e),
         attachments: vec![],
         blob_hash: None,

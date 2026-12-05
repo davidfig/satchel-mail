@@ -81,6 +81,10 @@ pub fn parse(raw: &[u8]) -> Option<Parsed> {
     let html = if has_real_html { html } else { None };
     let text = if !has_real_text || text.trim().is_empty() {
         html.as_deref().map(html_to_text).unwrap_or_default()
+    } else if looks_like_html(&text) {
+        // HTML sent as the plain-text part: read the real HTML part if there
+        // is one, or else this one as HTML.
+        html_to_text(html.as_deref().unwrap_or(&text))
     } else {
         text
     };

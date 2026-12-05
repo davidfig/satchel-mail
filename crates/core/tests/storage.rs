@@ -40,7 +40,7 @@ async fn attachments_download_only_when_asked_for() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn old_snippets_are_rebuilt_without_html_entities() {
+async fn old_snippets_are_rebuilt_without_html_entities_or_tags() {
     let (engine, fake, account, _dir) = setup().await;
     deliver(&fake, "plan", dated("plan", "Plan", 1, "&zwnj;&#847;Welcome &ndash; your plan"), "INBOX");
     sync(&engine, &account, "plan").await;
@@ -54,6 +54,11 @@ async fn old_snippets_are_rebuilt_without_html_entities() {
     assert_eq!(engine.repair_snippets().unwrap(), 1);
     assert_eq!(row().summary.snippet, "Welcome – your plan");
     assert_eq!(engine.repair_snippets().unwrap(), 0, "nothing left to change");
+
+    // HTML sent as plain text, as an older version stored it.
+    engine.store().set_snippet(&id, "<table border=\"0\"><tr><td>Welcome").unwrap();
+    assert_eq!(engine.repair_snippets().unwrap(), 1);
+    assert_eq!(row().summary.snippet, "Welcome – your plan");
 }
 
 #[tokio::test(flavor = "multi_thread")]
