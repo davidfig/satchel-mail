@@ -185,24 +185,33 @@ export function htmlFrame(html: string, cautious: boolean, allowRemote: boolean,
   // waits for every remote image; the observer grows it as they arrive.
   let sized: (() => void) | undefined;
   framesSized.set(frame, new Promise((r) => (sized = r)));
+  // The frame reloads its document whenever it's taken out of the page and put
+  // back (switching to Calendar and back to Mail), so each new document is
+  // sized and observed again; the old one's observer is dropped.
   let sizedDoc: Document | null = null;
+  let observer: ResizeObserver | undefined;
   const size = () => {
     const d = frame.contentDocument;
-    if (sizedDoc || !d?.body || d.URL !== 'about:srcdoc' || d.readyState === 'loading') return false;
+    if (d === sizedDoc) return true;
+    if (!d?.body || d.URL !== 'about:srcdoc' || d.readyState === 'loading') return false;
     sizedDoc = d;
+    observer?.disconnect();
     // Measure with the frame collapsed (to its CSS min-height). Newsletters
     // often size themselves to the frame (`height:100%`, `100vh`); measured at
     // full height they'd grow with it on every resize, sliding the content down.
     // The wrapper holds the old height meanwhile, so the reader's scroll
     // position isn't clamped by the brief collapse.
     const fit = () => {
+      // A frame out of the page has nothing laid out to measure.
+      if (!frame.isConnected || frame.contentDocument !== d) return;
       wrap.style.minHeight = `${wrap.offsetHeight}px`;
       frame.style.height = '0';
       frame.style.height = `${Math.min(d.documentElement.scrollHeight + 4, 20000)}px`;
       wrap.style.minHeight = '';
     };
     fit();
-    new ResizeObserver(fit).observe(d.body);
+    observer = new ResizeObserver(fit);
+    observer.observe(d.body);
     sized!();
     return true;
   };
