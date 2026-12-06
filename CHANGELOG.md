@@ -11,6 +11,10 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.29 (2026-12-06)
+
+- ⌘Z (Ctrl+Z) now undoes deleting, archiving or moving a conversation, and so does a new Undo button on the message that confirms it. Your mail goes back where it was and opens again if it was open. Press ⌘Z again to undo earlier actions too. Mark all read can be undone the same way. In a text field, ⌘Z still undoes your typing.
+
 ## 0.1.28 (2026-12-05)
 
 - Emails whose plain-text version is really HTML (such as SignUpGenius reminders) now show readable text in the message list instead of raw HTML tags. Summaries already shown that way are fixed the next time Satchel starts.
