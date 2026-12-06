@@ -6,6 +6,7 @@ import { deleteSmartFolder, moveSmartFolder, smartFolderDialog } from '../lib/sm
 import { fullDate, relative, relativeShort, shortProgress } from '../lib/format';
 import { watchSignOuts } from '../lib/notify';
 import { throttled } from '../lib/throttle';
+import { installUndo, undoable } from '../lib/undo';
 import { bind, contextMenu, errorToast, setScope, toast, trigger } from '../lib/ui';
 import type { MenuItem } from '../lib/ui';
 import { type MailSource, type View, store } from '../state';
@@ -40,9 +41,7 @@ async function markAllRead(mailboxId: string | null, role: MailboxRole | null, s
   try {
     const { message_ids } = await api.markAllRead(mailboxId, role, smartFolderId);
     if (!message_ids.length) return;
-    toast(`Marked ${message_ids.length} message${message_ids.length === 1 ? '' : 's'} as read`, {
-      action: { label: 'Undo', run: () => void api.setFlags(message_ids, false, null).catch(errorToast) },
-    });
+    undoable(`Marked ${message_ids.length} message${message_ids.length === 1 ? '' : 's'} as read`, () => api.setFlags(message_ids, false, null), { done: 'Marked unread again' });
   } catch (e) {
     errorToast(e);
   }
@@ -355,6 +354,7 @@ export class Shell {
     bind('g ,', 'Go to Settings', () => this.go('settings'));
     bind('mod+k', 'Command palette', () => this.palette());
     bind('mod+\\', 'Collapse or expand sidebar', () => this.toggleSidebar());
+    installUndo();
     bind('?', 'Keyboard shortcuts', () => showShortcuts());
   }
 

@@ -21,6 +21,18 @@ export interface Flags {
   draft: boolean;
 }
 
+/** Where a message is filed, so a move can be undone (`restore`). */
+export interface Placement {
+  message_id: Id;
+  mailbox_ids: Id[];
+}
+
+/** What move, archive and trash return: where things were, for undo. */
+export interface Moved {
+  ok: true;
+  undo: Placement[];
+}
+
 export interface ThreadSummary {
   thread_id: Id;
   account_id: Id;

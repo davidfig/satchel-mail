@@ -73,9 +73,14 @@ pub enum Command {
     /// Permanently delete everything in a Spam or Trash folder, or in every
     /// one with that role. Returns {deleted}.
     EmptyMailbox { mailbox_id: Option<Id>, role: Option<MailboxRole> },
+    /// Move, Archive and Trash return {ok, undo}: where each message (and
+    /// each of its copies) was before, to hand to `Restore`.
     Move { message_ids: Vec<Id>, mailbox_id: Id },
     Archive { message_ids: Vec<Id> },
     Trash { message_ids: Vec<Id> },
+    /// Put messages back where they were filed: undoes Move, Archive or
+    /// Trash. Messages deleted for good since are skipped.
+    Restore { placements: Vec<Placement> },
     SetLabels { message_ids: Vec<Id>, add: Vec<Id>, remove: Vec<Id> },
     /// Move to Spam and send all future mail from these senders there.
     MarkSpam { message_ids: Vec<Id> },

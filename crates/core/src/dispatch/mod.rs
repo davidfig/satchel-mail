@@ -154,17 +154,25 @@ impl Engine {
             }
             Command::Move { message_ids, mailbox_id } => {
                 self.require_full()?;
+                let undo = self.placements(&message_ids)?;
                 self.move_messages(&message_ids, &mailbox_id, &caller.actor())?;
-                ok(json!({ "ok": true }))
+                ok(json!({ "ok": true, "undo": undo }))
             }
             Command::Archive { message_ids } => {
                 self.require_full()?;
+                let undo = self.placements(&message_ids)?;
                 self.archive(&message_ids, &caller.actor())?;
-                ok(json!({ "ok": true }))
+                ok(json!({ "ok": true, "undo": undo }))
             }
             Command::Trash { message_ids } => {
                 self.require_full()?;
+                let undo = self.placements(&message_ids)?;
                 self.trash(&message_ids, &caller.actor())?;
+                ok(json!({ "ok": true, "undo": undo }))
+            }
+            Command::Restore { placements } => {
+                self.require_full()?;
+                self.restore(&placements, &caller.actor())?;
                 ok(json!({ "ok": true }))
             }
             Command::SetLabels { message_ids, add, remove } => {

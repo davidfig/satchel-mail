@@ -238,3 +238,27 @@ async fn discarding_a_server_draft_tells_the_ui_it_is_gone() {
     changed.await.expect("a messages_changed event");
     assert!(engine.store().message_row(&id).unwrap().is_none());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_delete_or_archive_puts_mail_back() {
+    for (engine, fake, account, _dir) in each_account_kind().await {
+        let ids = deliver_and_sync(&engine, &fake, &account, &[("i1", "Lunch", "INBOX"), ("i2", "Dinner", "INBOX")]).await;
+        let has = |list: Vec<String>, s: &str| list.contains(&s.to_string());
+
+        let r = engine.handle(&Caller::User, Command::Trash { message_ids: vec![ids[0].clone()] }).await.unwrap();
+        assert!(!has(in_list(&engine, Inbox).await, "Lunch"));
+        let undo: Vec<Placement> = serde_json::from_value(r["undo"].clone()).unwrap();
+        engine.handle(&Caller::User, Command::Restore { placements: undo }).await.unwrap();
+        assert!(has(in_list(&engine, Inbox).await, "Lunch"), "back in the Inbox after undo");
+        assert!(in_list(&engine, Trash).await.is_empty(), "and out of Trash");
+
+        let r = engine.handle(&Caller::User, Command::Archive { message_ids: vec![ids[1].clone()] }).await.unwrap();
+        assert!(!has(in_list(&engine, Inbox).await, "Dinner"));
+        let undo: Vec<Placement> = serde_json::from_value(r["undo"].clone()).unwrap();
+        engine.handle(&Caller::User, Command::Restore { placements: undo }).await.unwrap();
+        assert!(has(in_list(&engine, Inbox).await, "Dinner"), "archive undone too");
+
+        // The server ends up agreeing once the queued moves run.
+        wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    }
+}

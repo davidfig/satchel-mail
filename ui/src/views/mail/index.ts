@@ -364,6 +364,16 @@ export class MailView {
     this.renderRows();
   }
 
+  /** After an undo puts a conversation back: the cursor goes to it, and it
+   *  opens again if it was open. */
+  async returnTo(threadId: string, open: boolean) {
+    await this.refresh();
+    const i = this.list.indexOf(threadId);
+    if (i < 0) return;
+    this.moveCursor(i);
+    if (open) void this.showThread(threadId, false);
+  }
+
   private clamp(i: number) {
     return Math.max(0, Math.min(this.list.total - 1, i));
   }

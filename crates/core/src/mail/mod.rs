@@ -10,5 +10,6 @@ pub mod search;
 pub(crate) mod smart_folders;
 pub(crate) mod spam;
 pub(crate) mod trust;
+pub(crate) mod undo;
 pub(crate) mod visible;
 pub(crate) mod write;

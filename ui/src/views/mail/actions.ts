@@ -7,9 +7,10 @@ import { folderDialog } from '../../lib/folders';
 import { favoriteItem, openPerson } from '../../lib/person';
 import { confirmDialog, copyText, errorToast, popupMenu, toast } from '../../lib/ui';
 import { latestFromOthers, threadMarkdown } from '../../lib/thread';
+import { undoable } from '../../lib/undo';
 import type { Command, MenuItem } from '../../lib/ui';
 import { store } from '../../state';
-import type { Mailbox, MessageDetail, Thread, ThreadSummary, UnsubscribeEmail } from '../../types';
+import type { Mailbox, MessageDetail, Placement, Thread, ThreadSummary, UnsubscribeEmail } from '../../types';
 import { openExternal, viewSource } from './message-body';
 import type { MailView } from './index';
 
@@ -109,16 +110,18 @@ const MOVED: Partial<Record<Action, string>> = { archive: 'Archived', trash: 'Mo
 export async function act(view: MailView, kind: Action, threads = view.targetThreads()) {
   if (!threads.length) return;
   const moved = MOVED[kind];
-  if (kind === 'trash') {
-    const inTrash = threads.every((t) => t.mailbox_ids.every((m) => store.mailbox(m)?.role === 'trash'));
-    if (inTrash && !(await confirmDialog('Delete forever?', 'These messages will be permanently deleted.', 'Delete', true))) return;
-  }
+  // Deleting from Trash is for good: nothing to undo.
+  const forever = kind === 'trash' && threads.every((t) => t.mailbox_ids.every((m) => store.mailbox(m)?.role === 'trash'));
+  if (forever && !(await confirmDialog('Delete forever?', 'These messages will be permanently deleted.', 'Delete', true))) return;
+  const openId = [store.state.selectedThread, view.openThread?.thread_id].find((id) => id && threads.some((t) => t.thread_id === id));
+  const back = { id: openId ?? threads[0].thread_id, open: !!openId };
   // Starts reading the open thread's ids synchronously, before removeNow closes it.
   const write = send(kind, kind === 'unread' ? unreadIds(view, threads) : view.messageIds(threads));
   if (moved) removeNow(view, threads, write);
   try {
-    const note = await write;
-    if (moved) toast(moved + note, note ? { ms: 6000 } : {});
+    const { note, undo } = await write;
+    if (moved && undo.length && !forever) undoable(moved + note, () => restore(view, undo, back), { done: 'Moved back', ms: note ? 6000 : undefined });
+    else if (moved) toast(moved + note, note ? { ms: 6000 } : {});
   } catch (e) {
     errorToast(e);
   }
@@ -126,14 +129,27 @@ export async function act(view: MailView, kind: Action, threads = view.targetThr
   void view.refresh();
 }
 
+/** Puts moved messages back, then shows the list as it is now, with the
+ *  cursor on `back` if given. */
+async function restore(view: MailView, placements: Placement[], back?: { id: string; open: boolean }) {
+  await api.restore(placements);
+  if (back) void view.returnTo(back.id, back.open);
+  else void view.refresh();
+}
+
 /** Tells the core. Resolves once the change is committed there, with anything
- *  to add to the toast. */
-async function send(kind: Action, pending: Promise<string[]>): Promise<string> {
+ *  to add to the toast and, for archive and delete, how to undo it. */
+async function send(kind: Action, pending: Promise<string[]>): Promise<{ note: string; undo: Placement[] }> {
   const ids = await pending;
-  if (kind === 'archive') await api.archive(ids);
-  if (kind === 'trash') await api.trash(ids);
+  if (kind === 'archive') return { note: '', undo: (await api.archive(ids)).undo };
+  if (kind === 'trash') return { note: '', undo: (await api.trash(ids)).undo };
   if (kind === 'read') await api.setFlags(ids, true, null);
   if (kind === 'unread') await api.setFlags(ids, false, null);
+  return { note: await spamNote(kind, ids), undo: [] };
+}
+
+/** Marks spam or not spam; what to add to the toast about the senders. */
+async function spamNote(kind: Action, ids: string[]): Promise<string> {
   if (kind !== 'spam' && kind !== 'not_spam' && kind !== 'block') return '';
   const r = kind === 'not_spam' ? await api.markNotSpam(ids) : await api.markSpam(ids);
   // Spam from the Spam folder: remember the sender, then delete.
@@ -250,8 +266,8 @@ function moveTargets(accountId: string): Mailbox[] {
 
 async function moveTo(view: MailView, threads: ThreadSummary[], b: Mailbox) {
   try {
-    await api.move(await view.messageIds(threads), b.id);
-    toast(`Moved to ${b.name}`);
+    const { undo } = await api.move(await view.messageIds(threads), b.id);
+    undoable(`Moved to ${b.name}`, () => restore(view, undo), { done: 'Moved back' });
     void view.refresh();
   } catch (e) {
     errorToast(e);

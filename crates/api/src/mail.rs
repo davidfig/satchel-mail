@@ -74,6 +74,13 @@ pub struct MessageSummary {
     pub has_attachments: bool,
 }
 
+/// Where a message is filed, so a move can be undone (`Command::Restore`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Placement {
+    pub message_id: Id,
+    pub mailbox_ids: Vec<Id>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub thread_id: Id,
