@@ -37,53 +37,68 @@ const STATUS_LABEL: Record<ChatToolCall['status'], string> = {
 /** After how many result lines the card offers "Show more". */
 const RESULT_LINES = 8;
 
-export function renderToolCall(call: ChatToolCall, actions?: ToolActions): HTMLElement {
-  const expanded = h('div.tool-body', { hidden: true });
-  const more = h('button.link.small.tool-more');
-  let open = false;
-  let full = false;
+/** What the user opened, by call id. A card is re-rendered whenever the log
+ *  redraws, and `patch` keeps the element but copies the fresh render's
+ *  attributes, so the state can't live there; keying by call id also keeps a
+ *  transcript's cards open when the panel is reopened. */
+const openState = new Map<string, { open: boolean; full: boolean }>();
 
+/** Forgets a conversation's cards; the panel calls this when it loads one. */
+export function resetToolCards() {
+  openState.clear();
+}
+
+export function renderToolCall(call: ChatToolCall, actions?: ToolActions): HTMLElement {
   const args = Object.entries(call.args_summary ?? {}).filter(([, v]) => v !== null && v !== undefined);
   const resultLines = (call.result_summary ?? '').split('\n');
   const long = resultLines.length > RESULT_LINES;
 
-  const showResult = () => {
-    const shown = full ? resultLines : resultLines.slice(0, RESULT_LINES);
-    more.textContent = long ? t(full ? EN.showLess : EN.showMore) : '';
-    more.hidden = !long;
-    return h('pre.tool-result', shown.join('\n'));
-  };
+  const card = h('div.tool-card', { dataset: { call: call.call_id } });
+  const state = () => openState.get(call.call_id) ?? { open: false, full: false };
 
-  const paint = () => {
-    expanded.hidden = !open;
-    expanded.replaceChildren();
+  const fill = (body: HTMLElement, full: boolean, open: boolean) => {
+    body.hidden = !open;
+    body.replaceChildren();
     if (!open) return;
-    if (args.length) {
-      expanded.append(
-        h('dl.tool-args', args.flatMap(([k, v]) => [h('dt', k), h('dd', String(v))])),
-      );
+    if (args.length) body.append(h('dl.tool-args', args.flatMap(([k, v]) => [h('dt', k), h('dd', String(v))])));
+    if (!call.result_summary) {
+      body.append(h('p.small.muted', call.status === 'running' ? t(EN.running) : t(EN.noResult)));
+      return;
     }
-    if (call.result_summary) {
-      expanded.append(showResult(), more);
-    } else {
-      expanded.append(h('p.small.muted', call.status === 'running' ? t(EN.running) : t(EN.noResult)));
+    const shown = full ? resultLines : resultLines.slice(0, RESULT_LINES);
+    body.append(h('pre.tool-result', shown.join('\n')));
+    if (long) {
+      body.append(h('button.link.small.tool-more', {
+        title: t(full ? EN.showLess : EN.showMore),
+        on: {
+          click: (e: Event) => {
+            // Toggle on the live element, then refill from its new state.
+            const st = openState.get(call.call_id) ?? { open: true, full: false };
+            st.full = !st.full;
+            openState.set(call.call_id, st);
+            const b = (e.currentTarget as HTMLElement).closest('.tool-body') as HTMLElement | null;
+            if (b) fill(b, st.full, true);
+          },
+        },
+      }, t(full ? EN.showLess : EN.showMore)));
     }
   };
 
-  more.addEventListener('click', () => {
-    full = !full;
-    paint();
-  });
+  const { open, full } = state();
+  const body = h('div.tool-body');
+  fill(body, full, open);
 
   const head = h('button.tool-head', {
     type: 'button',
-    'aria-expanded': 'false',
+    'aria-expanded': String(open),
     title: t(EN.toolExpand),
     on: {
       click: (e: Event) => {
-        open = !open;
-        (e.currentTarget as HTMLElement).setAttribute('aria-expanded', String(open));
-        paint();
+        const next = !state().open;
+        openState.set(call.call_id, { ...state(), open: next });
+        (e.currentTarget as HTMLElement).setAttribute('aria-expanded', String(next));
+        const b = (e.currentTarget as HTMLElement).closest('.tool-card')?.querySelector('.tool-body') as HTMLElement | null;
+        if (b) fill(b, state().full, next);
       },
     },
   },
@@ -94,10 +109,11 @@ export function renderToolCall(call: ChatToolCall, actions?: ToolActions): HTMLE
     call.duration_ms !== null && call.duration_ms !== undefined && h('span.small.muted.tool-time', formatDuration(call.duration_ms)),
   );
 
-  paint();
   // A send or a draft left something the user can go to; the card says which.
   const links = resultLinks(call, actions);
-  return h('div.tool-card', { dataset: { call: call.call_id } }, head, expanded, links);
+  card.append(head, body);
+  if (links) card.append(links);
+  return card;
 }
 
 /** "Open in the editor" for a draft, "View Sent" for a send. */

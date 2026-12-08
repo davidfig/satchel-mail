@@ -20,6 +20,7 @@ import { renderComposer, type Composer } from './composer';
 import { EN, errorCopy, runCopy, t } from './copy';
 import { emptyConversation, loadFailed, notConfigured } from './empty';
 import { renderMessage, renderNotice } from './message';
+import { resetToolCards } from './tool-card';
 import { openChatSettings } from './settings';
 import { editDraft } from '../mail/composer';
 
@@ -135,7 +136,11 @@ export class ChatPanel {
   private async loadConversation() {
     try {
       const list = await chatApi.listConversations();
-      this.conversationId = list[0]?.id ?? null;
+      const next = list[0]?.id ?? null;
+      // Cards keyed by call id stay open across redraws; a different
+      // conversation's ids have nothing to do with these.
+      if (next !== this.conversationId) resetToolCards();
+      this.conversationId = next;
       this.messages = this.conversationId ? await chatApi.conversation(this.conversationId) : [];
       this.loadError = null;
     } catch (e) {
@@ -171,7 +176,6 @@ export class ChatPanel {
     }
     this.pending = null;
     this.run = null;
-    const sentAt = new Date().toISOString();
     this.conversationId = result.conversation_id || this.conversationId;
     if (result.status !== 'done') this.error = { code: result.status, message: result.error?.message ?? '' };
     // The server's copy is the truth; the panel only ever shows what it read.
@@ -182,7 +186,7 @@ export class ChatPanel {
         // Reload failed: show what this turn returned, so the answer isn't lost.
         this.messages = [
           ...this.messages,
-          { role: 'user', id: `local-${Date.now()}`, text, at: sentAt },
+          { role: 'user', id: `local-${Date.now()}`, text, at: new Date().toISOString() },
           ...(result.message ? [result.message] : []),
         ];
       }

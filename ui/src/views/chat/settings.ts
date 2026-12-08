@@ -104,7 +104,7 @@ export async function openChatSettings(handlers: SettingsHandlers): Promise<void
       key.value = '';
       toast(t('API key saved'), { quiet: true });
       paintKeyStatus();
-      drawModels();
+      void drawModels();
     } catch (e) {
       errorToast(e);
     }
@@ -162,58 +162,60 @@ export async function openChatSettings(handlers: SettingsHandlers): Promise<void
   );
 
   // ---------------------------------------------------------------- models
-  /** Rows of the last list drawn: what the checkbox and permission handlers cite. */
-  let shownModels: ChatModel[] = [];
-
-  /** `fetched` is what /models just returned; merged into the saved list. */
-  function drawModels(fetched?: string[]) {
+  /** `fetched` is what /models just returned; its ids are merged with the
+   *  saved list, keeping the permission each known model already had. */
+  async function drawModels(fetched?: string[]) {
     if (fetched) {
       const known = new Map(view.config.models.map((m) => [m.id, m]));
       // A model the service offers that isn't known starts read-only.
       const models = fetched.map((id) => known.get(id) ?? { id, label: id, permission: 'read_only' as const });
-      if (JSON.stringify(models) !== JSON.stringify(view.config.models)) void change({ models }, t('Models updated'));
-      else shownModels = models;
+      if (JSON.stringify(models) !== JSON.stringify(view.config.models)) await change({ models }, t('Models updated'));
     }
-    shownModels = view.config.models;
-    const models = shownModels;
+    const models = view.config.models;
     const current = h('select', { 'aria-label': t('Current model') },
       models.map((m) => h('option', { value: m.id, selected: view.config.model === m.id }, m.label || m.id)));
-    current.addEventListener('change', () => void change({ model: current.value || null }, t('Model changed')));
+    current.addEventListener('change', () => void change({ model: chosen(current) || null }, t('Model changed')));
     const manual = h('input', { type: 'text', placeholder: t('Add a model by its id'), 'aria-label': t('Model id') });
-    const add = () => {
+    const add = async () => {
       const id = manual.value.trim();
       if (!id || models.some((m) => m.id === id)) return;
-      manual.value = '';
-      void change({ models: [...models, { id, label: id, permission: 'read_only' }] }, t('Model added'));
-      drawModels();
+      if (await change({ models: [...models, { id, label: id, permission: 'read_only' }] }, t('Model added'))) {
+        manual.value = '';
+        await drawModels();
+      }
     };
+    const list = models.length
+      ? h('div.cs-model-list', models.map((m) => modelRow(m, models)))
+      : h('p.small.muted', t('No models yet. Test the connection to fetch them, or add one below.'));
     patch(els.models,
       h('h2', t('Model')),
       h('p.muted.small', t('A model’s permission only changes what the chat offers it by default. What the model may actually do is the tool switches below.')),
-      models.length
-        ? h('div.cs-model-list', models.map((m) => modelRow(m)))
-        : h('p.small.muted', t('No models yet. Test the connection to fetch them, or add one below.')),
-      h('div.cs-field-row', manual, h('button', { type: 'button', title: t('Add this model to the list'), on: { click: add } }, icon('plus', 16), h('span', t('Add')))),
+      list,
+      h('div.cs-field-row', manual, h('button', { type: 'button', title: t('Add this model to the list'), on: { click: () => void add() } }, icon('plus', 16), h('span', t('Add')))),
       field(t('Current model'), current),
     );
   }
 
-  function modelRow(m: ChatModel): HTMLElement {
-    const models = shownModels;
+  /** One model: what it's called, how far it's trusted, and a way to drop it.
+   *  Saves wait for the server before the list is redrawn, so a failure leaves
+   *  the list as it was. */
+  function modelRow(m: ChatModel, models: ChatModel[]): HTMLElement {
     const perm = h('select', { 'aria-label': t('Permission') },
       ([['read_only', t('Read only')], ['standard', t('Standard')], ['full', t('Full')]] as [ChatModel['permission'], string][])
         .map(([v, l]) => h('option', { value: v, selected: m.permission === v }, l)));
-    perm.addEventListener('change', () => {
-      void change({ models: models.map((x) => (x.id === m.id ? { ...x, permission: perm.value as ChatModel['permission'] } : x)) });
+    perm.addEventListener('change', async () => {
+      const next = chosen(perm) as ChatModel['permission'];
+      if (await change({ models: models.map((x) => (x.id === m.id ? { ...x, permission: next } : x)) })) await drawModels();
+      else perm.value = m.permission;
     });
     const remove = h('button.icon-btn', {
       type: 'button',
       title: t('Remove this model'),
       'aria-label': t('Remove this model'),
       on: {
-        click: () => {
-          void change({ models: models.filter((x) => x.id !== m.id), model: view.config.model === m.id ? null : view.config.model }, t('Model removed'));
-          drawModels();
+        click: async () => {
+          const saved = await change({ models: models.filter((x) => x.id !== m.id), model: view.config.model === m.id ? null : view.config.model }, t('Model removed'));
+          if (saved) await drawModels();
         },
       },
     }, icon('close', 14));
@@ -303,7 +305,7 @@ export async function openChatSettings(handlers: SettingsHandlers): Promise<void
       click: async () => {
         if (!(await confirmDialog(t('Reset chat settings?'), t('This clears the model address, models, prompt and tool switches, and turns Send and Change settings back off.'), t('Reset')))) return;
         if (await save(defaultChatConfig(), t('Chat settings reset'))) {
-          drawModels();
+          void drawModels();
           paintTools();
           promptArea.value = view.config.system_prompt;
         }
@@ -327,11 +329,17 @@ export async function openChatSettings(handlers: SettingsHandlers): Promise<void
   });
 
   const m = modal(t(EN.settings), body, { wide: true, footer: h('div.row.end', h('button', { title: t('Close'), on: { click: () => m.close() } }, t('Done'))) });
-  drawModels();
+  void drawModels();
   paintKeyStatus();
 }
 
 // ------------------------------------------------------------------ helpers
+
+/** The value picked in a select: `selectedOptions` isn't everywhere (linkedom
+ *  in the tests has no such list), but the selected option is. */
+function chosen(select: HTMLSelectElement): string {
+  return [...select.options].find((o) => o.selected)?.value ?? '';
+}
 
 /** A white-listed settings key as the label Satchel's settings use for it. */
 function labelOf(key: string): string {

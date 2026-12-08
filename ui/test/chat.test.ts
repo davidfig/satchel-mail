@@ -44,6 +44,7 @@ const { limitErrorText, limitErrors, defaultChatConfig, HARD_LIMITS, DEFAULT_LIM
 const { errorCopy } = await import('../src/views/chat/copy.ts');
 const { renderMessage } = await import('../src/views/chat/message.ts');
 const { renderToolCall } = await import('../src/views/chat/tool-card.ts');
+const { patch } = await import('../src/lib/dom.ts');
 
 type Handler = (args?: unknown) => unknown;
 const calls: { cmd: string; args: unknown }[] = [];
@@ -394,5 +395,76 @@ test('a limit over its hard cap blocks saving the limits', async () => {
   sends.dispatchEvent(new Event('change'));
   assert.equal(saves.disabled, true);
   assert.equal(sends.classList.contains('invalid'), true);
+  document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
+});
+
+test('an expanded tool card stays expanded across a redraw, and acts on its live node', () => {
+  const call: ChatToolCall = {
+    call_id: 'k7', name: 'search_threads', category: 'read', status: 'ok',
+    args_summary: { query: 'from:bob' }, result_summary: 'one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine', duration_ms: 9,
+  };
+  const log = document.createElement('div');
+  patch(log, renderToolCall(call));
+  const card = log.firstElementChild as HTMLElement;
+  (card.querySelector('.tool-head') as HTMLElement).dispatchEvent(new Event('click'));
+  assert.equal(card.querySelector('.tool-head')!.getAttribute('aria-expanded'), 'true');
+  assert.equal(card.querySelector('.tool-body')!.hasAttribute('hidden'), false);
+  // "Show more" works on the live card, and the long result was cut first.
+  assert.match(card.textContent!, new RegExp(t('Show more')));
+  assert.doesNotMatch(card.querySelector('.tool-result')!.textContent!, /nine/);
+  (card.querySelector('.tool-more') as HTMLElement).dispatchEvent(new Event('click'));
+  assert.match(card.querySelector('.tool-result')!.textContent!, /nine/);
+  assert.match(card.querySelector('.tool-result')!.textContent!, /nine/);
+  // A patch that re-renders the same call keeps the card and its open state.
+  patch(log, renderToolCall(call));
+  assert.equal(log.firstElementChild, card);
+  assert.equal(card.querySelector('.tool-head')!.getAttribute('aria-expanded'), 'true');
+  assert.equal(card.querySelector('.tool-body')!.hasAttribute('hidden'), false);
+  // Closing it, then patching, stays closed.
+  (card.querySelector('.tool-head') as HTMLElement).dispatchEvent(new Event('click'));
+  patch(log, renderToolCall(call));
+  assert.equal(card.querySelector('.tool-head')!.getAttribute('aria-expanded'), 'false');
+  assert.equal(card.querySelector('.tool-body')!.hasAttribute('hidden'), true);
+});
+
+test('a failed model save leaves the list as it was', async () => {
+  storage.clear();
+  document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
+  let calls = 0;
+  fakeBackend({
+    get_chat_config: () => view(),
+    set_chat_config: () => { calls++; throw Object.assign(new Error('nope'), { code: 'internal' }); },
+  });
+  const { openChatSettings } = await import('../src/views/chat/settings.ts');
+  void openChatSettings({ onChange: () => {} });
+  await settle();
+  const dialog = document.querySelector('.modal-backdrop:last-child .chat-settings')!;
+  const before = dialog.querySelectorAll('.cs-model').length;
+  const remove = dialog.querySelector('.cs-model .icon-btn') as HTMLElement;
+  remove.dispatchEvent(new Event('click'));
+  await settle();
+  assert.equal(calls, 1);
+  assert.equal(dialog.querySelectorAll('.cs-model').length, before, 'the list is unchanged after a refused save');
+  document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
+});
+
+test('a permission change is saved with the whole configuration', async () => {
+  storage.clear();
+  document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
+  let saved: ChatConfig | null = null;
+  fakeBackend({ get_chat_config: () => view(), set_chat_config: (args) => { saved = (args as { config: ChatConfig }).config; return view(saved as unknown as Partial<ChatConfig>); } });
+  const { openChatSettings } = await import('../src/views/chat/settings.ts');
+  void openChatSettings({ onChange: () => {} });
+  await settle();
+  const dialog = document.querySelector('.modal-backdrop:last-child .chat-settings')!;
+  // linkedom's selects have no value setter; pick the option instead.
+  const perm = dialog.querySelector('.cs-model select') as HTMLSelectElement;
+  [...perm.options].find((o) => o.value === 'full')!.selected = true;
+  perm.dispatchEvent(new Event('change'));
+  await settle();
+  assert.equal(saved!.models[0].permission, 'full');
+  // The rest of the configuration came along, so a save can't drop a field.
+  assert.equal(saved!.base_url, 'https://x.test/v1');
+  assert.equal(saved!.tools.send, false);
   document.querySelectorAll('.modal-backdrop').forEach((m) => m.remove());
 });
