@@ -7,7 +7,7 @@ import { fullDate, relative, relativeShort, shortProgress } from '../lib/format'
 import { watchSignOuts } from '../lib/notify';
 import { throttled } from '../lib/throttle';
 import { installUndo, undoable } from '../lib/undo';
-import { bind, contextMenu, errorToast, setScope, toast, trigger } from '../lib/ui';
+import { bind, contextMenu, errorToast, keyLabel, setScope, toast, trigger } from '../lib/ui';
 import type { MenuItem } from '../lib/ui';
 import { type MailSource, type View, store } from '../state';
 import type { Account, Mailbox, MailboxRole } from '../types';
@@ -17,6 +17,7 @@ import { openComposer } from '../views/mail/composer';
 import { MailView } from '../views/mail';
 import { ReviewView } from '../views/review';
 import { SettingsView } from '../views/settings';
+import { ChatPanel, DefaultChatWidth, readChatWidth, writeChatWidth } from '../views/chat/panel';
 import { showShortcuts } from './help';
 import { COLLAPSED_KEY, FAVORITES, LOCATION_KEY, SECTIONS_KEY, UNIFIED, readCollapsed, readJson, writeJson } from './location';
 import { installMenu } from './menu';
@@ -50,9 +51,13 @@ async function markAllRead(mailboxId: string | null, role: MailboxRole | null, s
 export class Shell {
   private sidebar = h('nav.sidebar', { 'aria-label': 'Navigation' });
   private content = h('main.content');
+  /** The AI chat, to the right of the view (0090, T6). It renders itself. */
+  private chat = new ChatPanel();
+  /** The view and the chat beside it, with the resize grip between them. */
+  private main = h('div.main-body', this.content, this.chat.root);
   /** Above every view: accounts that were signed out. */
   private banners = h('div.signin-banners');
-  private app = h('div.app', this.sidebar, h('div.main-column', this.banners, this.content));
+  private app = h('div.app', this.sidebar, h('div.main-column', this.banners, this.main));
   /** Each view, and what it adds to the sidebar under the nav. `side` is an
    *  `<aside>`, so patching the sidebar never reuses it as another node. */
   private views: Partial<Record<View, { root: HTMLElement; show?: () => void; side?: HTMLElement }>> = {};
@@ -72,6 +77,7 @@ export class Shell {
     this.renderSidebar();
     this.showView();
     this.bindKeys();
+    this.installChatResize();
     installMenu(this);
     watchSignOuts();
     window.addEventListener('focus', throttled(() => void api.syncNow(null).catch(() => {}), SYNC_ON_FOCUS_EVERY_MS));
@@ -227,7 +233,14 @@ export class Shell {
         this.navItem('calendar', 'Calendar', 'calendar'),
         this.navItem('contacts', 'Contacts', 'user'),
         this.navItem('review', 'AI Proposals', 'sparkle', pendingProposals),
-        this.navItem('settings', 'Settings', 'settings')),
+        this.navItem('settings', 'Settings', 'settings'),
+        // The chat opens beside the view, so it's a button here, not a view row.
+        h(`button.nav-item.chat-toggle${this.chat.isOpen ? '.active' : ''}`, {
+          title: `${this.chat.isOpen ? 'Close' : 'Open'} AI chat (${keyLabel('mod+j')})`,
+          'aria-label': 'AI chat',
+          'aria-expanded': String(this.chat.isOpen),
+          on: { click: () => this.toggleChat() },
+        }, icon('sparkle'), h('span', 'AI chat'))),
       store.state.view === 'mail' && !collapsed &&
         h('div.mailboxes',
           // Every account's Inbox, Flagged, … together, above the accounts.
@@ -354,11 +367,51 @@ export class Shell {
     bind('g ,', 'Go to Settings', () => this.go('settings'));
     bind('mod+k', 'Command palette', () => this.palette());
     bind('mod+\\', 'Collapse or expand sidebar', () => this.toggleSidebar());
+    bind('mod+j', 'Open or close AI chat', () => this.toggleChat());
     installUndo();
     bind('?', 'Keyboard shortcuts', () => showShortcuts());
   }
 
   private palette() {
     palette(this);
+  }
+
+  private toggleChat() {
+    this.chat.toggle();
+    this.renderSidebar();
+  }
+
+  /** Sets the saved width, and lets the grip between the view and the chat
+   *  resize the panel within what the contract allows. */
+  private installChatResize() {
+    // One custom property carries the width: the stylesheet sizes the panel
+    // from it (and clamps it there), and its narrow-screen rule still wins.
+    this.chat.root.style.setProperty('--chat-width', `${readChatWidth()}px`);
+    const grip = h('div.chat-grip', { title: 'Drag to resize the chat', role: 'separator', 'aria-orientation': 'vertical' });
+    this.main.insertBefore(grip, this.chat.root);
+    grip.addEventListener('pointerdown', (e: PointerEvent) => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      const startX = e.clientX;
+      const startW = this.chat.root.getBoundingClientRect().width;
+      const move = (ev: PointerEvent) => {
+        this.chat.root.style.setProperty('--chat-width', `${writeChatWidth(startW + (startX - ev.clientX))}px`);
+      };
+      const up = () => {
+        grip.removeEventListener('pointermove', move);
+        grip.removeEventListener('pointerup', up);
+        grip.classList.remove('dragging');
+      };
+      grip.classList.add('dragging');
+      grip.addEventListener('pointermove', move);
+      grip.addEventListener('pointerup', up);
+    });
+    // Double-click returns it to the comfortable default width.
+    grip.addEventListener('dblclick', () => {
+      this.chat.root.style.setProperty('--chat-width', `${writeChatWidth(DefaultChatWidth)}px`);
+    });
+    // The panel hides itself from its own close button; keep the sidebar's
+    // button in step.
+    this.chat.onOpenChange = () => this.renderSidebar();
   }
 }

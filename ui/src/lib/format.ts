@@ -74,6 +74,12 @@ export function relative(iso: string | null): string {
   return `${Math.floor(s / 86400)} d ago`;
 }
 
+/** How long something took, in a word or two: "180 ms", "1.2 s". */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
 /** `relative` for tight spaces: "now", "5m", "3h", "2d". */
 export function relativeShort(iso: string | null): string {
   if (!iso) return 'never';
