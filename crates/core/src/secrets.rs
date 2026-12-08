@@ -19,6 +19,12 @@ pub fn account_key(account_id: &str) -> String {
     format!("account:{account_id}")
 }
 
+/// The embedded chat's model API key (0090 §6). It lives only here, never in
+/// `Settings` or the sync folder.
+pub fn llm_key() -> String {
+    "llm:api_key".into()
+}
+
 /// The password for a send-as address's own SMTP server (0072).
 pub fn send_as_key(account_id: &str, email: &str) -> String {
     format!("send_as:{account_id}:{}", email.trim().to_lowercase())

@@ -93,3 +93,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0086 | [Alert dismissals and snoozes are shared through the calendar account](0086-shared-alert-dismissals.md) | Accepted |
 | 0087 | [Change or delete one occurrence of a repeating event](0087-change-one-occurrence-of-a-repeating-event.md) | Accepted |
 | 0088 | [Undo for delete, archive and move](0088-undo-moves.md) | Accepted |
+| 0090 | [An embedded AI chat, acting as the user, with tools the user allows](0090-embedded-chat.md) | Accepted |

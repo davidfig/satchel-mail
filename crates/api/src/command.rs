@@ -227,6 +227,16 @@ pub enum Command {
     RetryOutbox { id: Id },
     /// Returns basic info about the running core.
     Info,
+
+    // the embedded chat's configuration (0090; user only, never synced)
+    /// The chat's configuration, the masked key state and the read-only note.
+    GetChatConfig,
+    /// Replace the chat's configuration. Returns the redacted view.
+    SetChatConfig { config: ChatConfig },
+    /// Store the model API key in the secret store. Returns the view.
+    SetChatApiKey { api_key: String },
+    /// Remove the stored model API key. Returns the view.
+    ClearChatApiKey,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

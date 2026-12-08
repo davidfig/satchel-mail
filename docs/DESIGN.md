@@ -14,10 +14,10 @@ A desktop email + calendar client that:
 Secondary: a **paid hosted version** that runs the same core in the cloud (always-on sync, AI access from anywhere). Not built in v1, but every v1 decision must keep it cheap to add (§9).
 
 ### Non-goals (v1)
-- A built-in AI/LLM. satchel.email is the *substrate*; the AI is external. (A bundled local-model option can come later.)
+- ~~A built-in AI/LLM. satchel.email is the *substrate*; the AI is external.~~ Now in scope: an embedded chat that acts as the user, with tool categories the user switches on (0090). External agents still only read and propose.
 - Contacts sync (CardDAV/People API) beyond what's needed for address autocomplete.
 - Mobile apps.
-- Auto-send rules for AI. Approval is mandatory in v1; policy-based auto-approve is a later feature.
+- Auto-send rules for AI. External agents still only propose; the embedded chat (0090) may send only when the user turns its `send` category on, and every send is audited and capped.
 
 ## 2. Build vs. reuse
 

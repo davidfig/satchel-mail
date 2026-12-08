@@ -99,10 +99,19 @@ async fn settings_follow_the_person_between_computers() {
     pass(&b).await;
     assert_ne!(b.settings().initial_sync_days, 7);
 
+    // The chat's configuration and key never enter the settings sync (0090 §6).
+    let chat = ChatConfig { base_url: "https://chat-only.example/v1".into(), model: Some("chat-model".into()), ..Default::default() };
+    user(&a, Command::SetChatConfig { config: chat }).await;
+    user(&a, Command::SetChatApiKey { api_key: "sk-sync-leak-check-zzzz".into() }).await;
+    pass(&a).await;
+    pass(&b).await;
+    assert_eq!(b.chat_config().unwrap(), ChatConfig::default());
+    assert!(!b.chat_config_view().unwrap().has_api_key);
+
     // Nothing readable is in the folder.
     for ent in std::fs::read_dir(folder.path()).unwrap() {
         let text = std::fs::read_to_string(ent.unwrap().path()).unwrap();
-        for secret in ["Invoices", "boss@example.com", "Claude", "system"] {
+        for secret in ["Invoices", "boss@example.com", "Claude", "system", "chat-only.example", "chat-model", "sk-sync-leak-check-zzzz", "chat_config"] {
             assert!(!text.contains(secret), "{secret} readable in the sync folder");
         }
     }
@@ -114,6 +123,8 @@ async fn settings_follow_the_person_between_computers() {
     assert_eq!(theme(&b), "system");
     let off: FolderSync = serde_json::from_value(user(&b, Command::GetSync).await).unwrap();
     assert!(!off.enabled);
+    // Turning sync off doesn't touch the chat's own local configuration.
+    assert_eq!(a.chat_config().unwrap().base_url, "https://chat-only.example/v1");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -9,6 +9,8 @@ import type {
   Agent,
   AgentPolicy,
   AuditEntry,
+  ChatConfig,
+  ChatConfigView,
   FolderSync,
   CalEvent,
   Calendar,
@@ -152,4 +154,13 @@ export const api = {
   listAudit: (limit = 200) => call<AuditEntry[]>('list_audit', { limit }),
   listOutbox: () => call<OutboxItem[]>('list_outbox'),
   retryOutbox: (id: Id) => call('retry_outbox', { id }),
+
+  /** The chat's configuration, the masked key state and the read-only note. */
+  getChatConfig: () => call<ChatConfigView>('get_chat_config'),
+  /** Replace the chat's configuration; returns the redacted view. */
+  setChatConfig: (config: ChatConfig) => call<ChatConfigView>('set_chat_config', { config }),
+  /** Store the model API key; returns the redacted view. */
+  setChatApiKey: (api_key: string) => call<ChatConfigView>('set_chat_api_key', { api_key }),
+  /** Remove the stored model API key; returns the redacted view. */
+  clearChatApiKey: () => call<ChatConfigView>('clear_chat_api_key'),
 };

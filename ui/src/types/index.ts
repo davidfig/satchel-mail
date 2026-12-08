@@ -6,5 +6,6 @@ export * from './mail';
 export * from './calendar';
 export * from './contacts';
 export * from './agents';
+export * from './chat';
 export * from './sync';
 export * from './events';

@@ -6,6 +6,7 @@ mod agents;
 pub mod ai_folder;
 pub mod blobs;
 pub mod calendar;
+pub mod chat;
 pub mod contacts;
 pub mod doc_viewer;
 mod dispatch;

@@ -130,11 +130,17 @@ mod tests {
             ("get_settings", serde_json::Value::Null),
             ("list_outbox", serde_json::Value::Null),
             ("list_drafts", serde_json::Value::Null),
+            // The chat's own configuration and key are user-only (0090 §6).
+            ("get_chat_config", serde_json::Value::Null),
+            ("set_chat_config", serde_json::json!({ "config": {} })),
+            ("set_chat_api_key", serde_json::json!({ "api_key": "x" })),
+            ("clear_chat_api_key", serde_json::Value::Null),
         ];
         for (name, args) in writes {
             let v = if args.is_null() { serde_json::json!({ "cmd": name }) } else { serde_json::json!({ "cmd": name, "args": args }) };
             let cmd: Command = serde_json::from_value(v).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(!agent_may_run(&cmd), "{name} must require the user");
+            assert!(!cmd.allowed_for_agent(), "{name} must not be in the agent allow-list");
         }
         assert!(agent_may_run(&Command::ListAccounts));
     }

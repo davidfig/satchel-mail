@@ -466,6 +466,28 @@ impl Engine {
                 self.retry_op(&id)?;
                 ok(json!({ "ok": true }))
             }
+
+            // ---------------------------------------------------------- chat config
+            Command::GetChatConfig => {
+                self.require_user(caller)?;
+                self.require_full()?;
+                ok(self.chat_config_view()?)
+            }
+            Command::SetChatConfig { config } => {
+                self.require_user(caller)?;
+                self.require_full()?;
+                ok(self.save_chat_config(config)?)
+            }
+            Command::SetChatApiKey { api_key } => {
+                self.require_user(caller)?;
+                self.require_full()?;
+                ok(self.set_chat_api_key(&api_key)?)
+            }
+            Command::ClearChatApiKey => {
+                self.require_user(caller)?;
+                self.require_full()?;
+                ok(self.clear_chat_api_key()?)
+            }
         }
     }
 }
