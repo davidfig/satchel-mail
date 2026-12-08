@@ -39,7 +39,7 @@ Object.assign(globalThis, {
 Object.defineProperty(globalThis, 'navigator', { value: { platform: 'Test', clipboard: { writeText: async () => {} } }, configurable: true });
 
 const { transport } = await import('../src/transport.ts');
-const { chatApi, normalizeConfig, ready } = await import('../src/views/chat/api.ts');
+const { chatApi, normalizeConfig } = await import('../src/views/chat/api.ts');
 const { limitErrorText, limitErrors, defaultChatConfig, HARD_LIMITS, DEFAULT_LIMITS } = await import('../src/views/chat/limits.ts');
 const { errorCopy } = await import('../src/views/chat/copy.ts');
 const { renderMessage } = await import('../src/views/chat/message.ts');
@@ -61,17 +61,25 @@ function fakeBackend(h: Record<string, Handler>) {
 }
 
 const config = (over: Partial<ChatConfig> = {}): ChatConfig => ({ ...defaultChatConfig(), base_url: 'https://x.test/v1', model: 'm1', models: [{ id: 'm1', label: 'm1', permission: 'standard' }], ...over });
-const view = (over: Partial<ChatConfig> = {}, extra: Record<string, unknown> = {}) => ({ config: config(over), has_api_key: true, api_key_hint: 'abcd', ...extra });
+const hard = () => ({ ...HARD_LIMITS });
+const view = (over: Partial<ChatConfig> = {}, extra: Record<string, unknown> = {}) => ({
+  config: config(over), has_api_key: true, api_key_hint: 'abcd',
+  safety_note: 'Satchel always puts this note first.', hard_limits: hard(), ...extra,
+});
 
 // ------------------------------------------------------------------ adapter
 
-test('the adapter fills in the fields T1 may not send yet', async () => {
+test('the adapter passes T1’s view through, adding only the write allow-list', async () => {
   fakeBackend({ get_chat_config: () => view() });
   const v = await chatApi.getConfig();
   assert.equal(v.has_api_key, true);
   assert.equal(v.hard_limits.sends_per_hour, HARD_LIMITS.sends_per_hour);
-  assert.match(v.safety_note, /safety note/i);
-  assert.ok(v.settings_write_allowlist.includes('theme'));
+  assert.equal(v.safety_note, 'Satchel always puts this note first.');
+  // T1 doesn't send the allow-list yet; the fallback is 0090 §4's.
+  assert.ok(v.settings_write_allowlist?.includes('theme'));
+  // A backend that sends its own uses that one.
+  fakeBackend({ get_chat_config: () => view({}, { settings_write_allowlist: ['theme'] }) });
+  assert.deepEqual((await chatApi.getConfig()).settings_write_allowlist, ['theme']);
 });
 
 test('a backend shape missing fields reads with the safe defaults', () => {
@@ -339,8 +347,11 @@ test('the settings dialog lists the eight sections and saves the key separately'
   assert.deepEqual(headings, ['Connection', 'Model', 'System prompt', 'Tools', 'Generation', 'Network', 'Limits', 'Danger zone'].map(t));
   // The key's status shows the saved hint, never the key.
   assert.match(dialog.textContent!, /····abcd/);
-  // The safety note is there, and read-only: a div, not a field.
-  assert.ok(dialog.querySelector('.readonly-note'));
+  // The safety note is there, and read-only: a div, not a field, and it's the
+  // backend's text rather than a copy the UI keeps.
+  const note = dialog.querySelector('.readonly-note')!;
+  assert.match(note.textContent!, /Satchel always puts this note first\./);
+  assert.equal(note.querySelectorAll('input,textarea').length, 0);
   // The key field saves through the key command, stripped, and never shows the key.
   const keyInput = dialog.querySelector<HTMLInputElement>('input[type=password]')!;
   keyInput.value = '  sk-new  ';

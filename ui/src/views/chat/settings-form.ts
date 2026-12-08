@@ -6,7 +6,7 @@
 // at all, and that is checked before anything else happens.
 
 import { h } from '../../lib/dom';
-import type { ChatConfig, ChatConfigReady, ChatLimits } from '../../types/chat';
+import type { ChatConfig, ChatConfigView, ChatLimits } from '../../types/chat';
 import { t } from './copy';
 import { LIMIT_FIELDS, limitErrorText, limitErrors } from './limits';
 
@@ -21,7 +21,7 @@ export function field(label: string, control: HTMLElement, hint?: HTMLElement | 
 export type SaveConfig = (change: Partial<ChatConfig>, what?: string) => Promise<boolean>;
 
 /** Streaming is off and disabled in v1; `confirm_send` is a plain preference. */
-export function generationSection(view: ChatConfigReady, change: SaveConfig): HTMLElement {
+export function generationSection(view: ChatConfigView, change: SaveConfig): HTMLElement {
   const confirmSend = h('input', {
     type: 'checkbox',
     checked: view.config.confirm_send,
@@ -38,7 +38,7 @@ export function generationSection(view: ChatConfigReady, change: SaveConfig): HT
 }
 
 /** The chat's proxy: its own setting, off by default, never an account's. */
-export function networkSection(view: ChatConfigReady, change: SaveConfig): HTMLElement {
+export function networkSection(view: ChatConfigView, change: SaveConfig): HTMLElement {
   const current = view.config.proxy;
   const on = h('input', { type: 'checkbox', checked: !!current, 'aria-label': t('Use a proxy') });
   const kind = h('select', { 'aria-label': t('Proxy type') },
@@ -81,7 +81,7 @@ export function networkSection(view: ChatConfigReady, change: SaveConfig): HTMLE
 
 /** Each limit against its hard cap, with the cap shown beside it. A value over
  *  it marks the field and blocks the section's own Save. */
-export function limitsSection(view: ChatConfigReady, change: SaveConfig): HTMLElement {
+export function limitsSection(view: ChatConfigView, change: SaveConfig): HTMLElement {
   const hard = view.hard_limits;
   const draft: ChatLimits = { ...view.config.limits };
   const errors = new Map<keyof ChatLimits, HTMLElement>();

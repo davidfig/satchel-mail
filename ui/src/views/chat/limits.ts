@@ -12,7 +12,7 @@ export const DEFAULT_LIMITS: ChatLimits = {
   tool_calls_per_turn: 12,
   round_trips_per_turn: 8,
   tool_calls_per_minute: 30,
-  max_input_tokens: 32_000,
+  max_input_tokens: 32_768,
   max_output_tokens: 4_096,
   tokens_per_turn_in: 100_000,
   tokens_per_turn_out: 8_000,

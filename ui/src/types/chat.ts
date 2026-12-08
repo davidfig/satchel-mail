@@ -1,4 +1,5 @@
-// Mirrors crates/api/src/chat.rs (T1/T4). Keep in sync when the schema changes.
+// Mirrors crates/api/src/chat.rs (T1) and T4's conversation shapes. Keep in
+// sync when the schema changes.
 
 import type { ApiError } from './events';
 import type { Id, ISODate } from './common';
@@ -13,23 +14,27 @@ export type ChatToolCategory =
   | 'calendar'
   | 'contacts';
 
-/** How much a model is allowed to do. Not a security boundary: the tool
- *  category switches are. Only affects the UX and which tools are offered. */
+/** How much a configured model is trusted by the UI. Not a security boundary:
+ *  the tool categories are. */
 export type ChatModelPermission = 'read_only' | 'standard' | 'full';
 
 export interface ChatModel {
-  /** The model's id at the provider. */
+  /** The model id sent upstream (`gpt-4.1`, `llama3`, …). */
   id: string;
-  /** What to show; the id when absent. */
-  label?: string;
+  /** What to show in settings; the id when absent. */
+  label?: string | null;
   permission: ChatModelPermission;
 }
 
-/** The proxy the chat reaches the model through (0089's shape; chat uses its own). */
-export type ChatProxyConfig =
+/** The chat's own network proxy (0090 §7); independent of any account. */
+export type ChatProxy =
   | { kind: 'http'; host: string; port: number; username?: string | null }
   | { kind: 'socks5'; host: string; port: number; username?: string | null };
 
+/** Which tool categories are on. */
+export type ChatTools = Record<ChatToolCategory, boolean>;
+
+/** Per-turn limits (0090 §9). The user may lower these; `hard_limits` is the ceiling. */
 export interface ChatLimits {
   tool_calls_per_turn: number;
   round_trips_per_turn: number;
@@ -43,43 +48,36 @@ export interface ChatLimits {
 }
 
 export interface ChatConfig {
+  /** OpenAI-shaped endpoint; empty until the user sets one. */
   base_url: string;
   models: ChatModel[];
-  /** The selected model's id; null before one is picked. */
+  /** The selected model's id. */
   model: string | null;
-  /** The user's own prompt. The safety note is not here: the backend always
-   *  puts it in front. */
+  /** The user's own system prompt; the safety note is prepended by code. */
   system_prompt: string;
-  tools: Record<ChatToolCategory, boolean>;
-  /** v1 is not streaming; the field is here for v1.1. */
+  tools: ChatTools;
+  /** v1 does not stream; the field exists so the UI can show why it's off. */
   streaming: boolean;
-  proxy: ChatProxyConfig | null;
-  /** Ask before each send; optional and off by default. */
+  proxy: ChatProxy | null;
+  /** Ask before the chat sends mail. Off by default. */
   confirm_send: boolean;
   limits: ChatLimits;
 }
 
-/** What GetChatConfig returns: the configuration plus a redacted key status. */
+/** What `get_chat_config` and the other configuration commands return. The
+ *  API key never appears here: only whether one is stored and its hint. */
 export interface ChatConfigView {
   config: ChatConfig;
   has_api_key: boolean;
-  /** The key's last four characters; null when the key is too short. */
+  /** The last four characters of the key, when it is long enough. */
   api_key_hint: string | null;
-  /** The hard caps the UI validates against. Optional until T1 ships. */
-  hard_limits?: ChatLimits;
-  /** The read-only safety note the backend always puts in front of the
-   *  prompt. Optional until T1 ships; the UI then shows its fallback. */
-  safety_note?: string;
-  /** The fields `settings_write` may change. Optional until T1 ships. */
-  settings_write_allowlist?: string[];
-}
-
-/** A ChatConfigView with the fields the UI needs, after the adapter fills in
- *  defaults for the ones the backend may not send yet. */
-export interface ChatConfigReady extends ChatConfigView {
-  hard_limits: ChatLimits;
+  /** The read-only safety note the chat always prepends (0090 §5). */
   safety_note: string;
-  settings_write_allowlist: string[];
+  /** The fixed ceilings for `config.limits`, for the UI to validate. */
+  hard_limits: ChatLimits;
+  /** The fields `settings_write` may change (0090 §4). Not sent by T1 yet;
+   *  the dialog falls back to 0090's list. */
+  settings_write_allowlist?: string[];
 }
 
 export type ChatRunStatus = 'running' | 'done' | 'stopped' | 'error' | 'limit' | 'denied';
@@ -94,6 +92,7 @@ export interface ChatToolCall {
   call_id: string;
   name: string;
   category: ChatToolCategory;
+  /** `denied` means its category is off or it isn't in the tools. */
   status: 'running' | 'ok' | 'denied' | 'error';
   /** Already shortened and redacted by the core; safe to show. */
   args_summary: Record<string, string | number | boolean | null>;
@@ -131,11 +130,15 @@ export interface ChatSystemNotice {
 
 export type ChatMessage = ChatUserMessage | ChatAssistantMessage | ChatSystemNotice;
 
+/** `chat_send`'s answer: the turn as it ended. The final message comes from
+ *  `get_chat_conversation`, which the panel reads after every turn. */
 export interface ChatRun {
   run_id: string;
   conversation_id: string;
   status: ChatRunStatus;
   error?: { code: ApiError['code']; message: string };
+  /** The assistant message this turn ended on; optional if T4 names it differently. */
+  message_id?: string;
 }
 
 export interface ChatConversation {

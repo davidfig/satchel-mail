@@ -14,7 +14,7 @@
 import { h, icon, patch } from '../../lib/dom';
 import { confirmDialog, errorToast, modal, toast } from '../../lib/ui';
 import { field } from './settings-form';
-import type { ChatConfig, ChatConfigReady, ChatModel, ChatToolCategory } from '../../types/chat';
+import type { ChatConfig, ChatConfigView, ChatModel, ChatToolCategory } from '../../types/chat';
 import { chatApi } from './api';
 import { CATEGORY_COPY, CATEGORY_ORDER, DANGER_TOGGLE_WARNING, EN, t } from './copy';
 import { SETTINGS_WRITE_ALLOWLIST, cleanBaseUrl, defaultChatConfig, validBaseUrl } from './limits';
@@ -22,11 +22,11 @@ import { generationSection, limitsSection, networkSection } from './settings-for
 
 export interface SettingsHandlers {
   /** Every save, with the configuration and key status the backend returned. */
-  onChange: (view: ChatConfigReady) => void;
+  onChange: (view: ChatConfigView) => void;
 }
 
 export async function openChatSettings(handlers: SettingsHandlers): Promise<void> {
-  let view: ChatConfigReady;
+  let view: ChatConfigView;
   try {
     view = await chatApi.getConfig();
   } catch (e) {
@@ -34,7 +34,7 @@ export async function openChatSettings(handlers: SettingsHandlers): Promise<void
     return;
   }
 
-  const adopt = (next: ChatConfigReady) => {
+  const adopt = (next: ChatConfigView) => {
     view = next;
     handlers.onChange(view);
   };
@@ -265,9 +265,12 @@ export async function openChatSettings(handlers: SettingsHandlers): Promise<void
   function toolRow(cat: ChatToolCategory): HTMLElement {
     const copy = CATEGORY_COPY[cat];
     const box = h('input', { type: 'checkbox', checked: view.config.tools[cat], 'aria-label': t(copy.label), on: { change: () => void toggleCategory(cat, box) } });
+    // The fields settings_write may change are a fixed list (0090 §4), shown
+    // only while the category is on.
+    const listed = view.settings_write_allowlist ?? [];
     const allow = cat === 'settings_write' && h('div.cs-allowlist', { hidden: !view.config.tools[cat] },
       h('span.small.muted', t('It may change only:')),
-      h('ul.plain-list', view.settings_write_allowlist.map((k) => h('li.small', t(labelOf(k))))));
+      h('ul.plain-list', listed.map((k) => h('li.small', t(labelOf(k))))));
     const row = h(`div.cs-row.cs-tool${copy.danger ? '.danger' : ''}`, box,
       h('div.grow',
         h('span.tool-label', copy.danger ? icon('warning', 13) : null, h('span', t(copy.label))),

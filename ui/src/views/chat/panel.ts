@@ -14,7 +14,7 @@
 
 import { h, icon, patch } from '../../lib/dom';
 import { store } from '../../state';
-import type { ChatConfigReady, ChatMessage, ChatRun, ChatRunStatus } from '../../types/chat';
+import type { ChatConfigView, ChatMessage, ChatRun, ChatRunStatus } from '../../types/chat';
 import { chatApi, type ChatSendResult } from './api';
 import { renderComposer, type Composer } from './composer';
 import { EN, errorCopy, runCopy, t } from './copy';
@@ -51,7 +51,7 @@ export class ChatPanel {
   /** A send was cancelled while in flight: its late answer is dropped. */
   private dropped = false;
   private stopping = false;
-  private config: ChatConfigReady | null = null;
+  private config: ChatConfigView | null = null;
   private loading = false;
   private loadError: string | null = null;
   /** The last turn's failure, with the code that says what to offer. */
