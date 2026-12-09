@@ -11,6 +11,10 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.30 (2026-12-09)
+
+- AI agents reading your Satchel folder now see the whole of a forwarded email, not just the note added on top. Before, a forward from Outlook, Gmail or Apple Mail was trimmed like a reply's quoted history, so the forwarded message was missing. Every conversation in the folder is rewritten once after you update.
+
 ## 0.1.29 (2026-12-06)
 
 - ⌘Z (Ctrl+Z) now undoes deleting, archiving or moving a conversation, and so does a new Undo button on the message that confirms it. Your mail goes back where it was and opens again if it was open. Press ⌘Z again to undo earlier actions too. Mark all read can be undone the same way. In a text field, ⌘Z still undoes your typing.
