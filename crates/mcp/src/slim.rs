@@ -33,7 +33,8 @@ fn slim(mut m: Value, strip_quotes: bool) -> Value {
         o.remove("references");
         if let Some(Value::String(t)) = o.get("text_body") {
             let source = satchel_mime::agent_source(t, html.as_ref().and_then(Value::as_str));
-            let text = if strip_quotes { satchel_mime::strip_quotes(&source) } else { source.into_owned() };
+            let subject = o.get("subject").and_then(Value::as_str).unwrap_or_default();
+            let text = if strip_quotes { satchel_mime::strip_history(&source, subject) } else { source.into_owned() };
             o.insert("text_body".into(), Value::String(truncate(&satchel_mime::agent_text(&text))));
         }
     }
@@ -56,5 +57,8 @@ mod tests {
         assert!(one.get("html_body").is_none() && one.get("references").is_none());
         let thread = slim_thread(json!({ "messages": [m] }));
         assert_eq!(thread["messages"][0]["text_body"], "Your order shipped: https://shop.test/o/1", "a thread shows what each message added");
+        let fwd = json!({ "subject": "Fw: Biography", "text_body": "Bio for Artist\n________________________________\nFrom: Andrew\nSent: Tuesday\n\nThe bio." });
+        let thread = slim_thread(json!({ "messages": [fwd] }));
+        assert_eq!(thread["messages"][0]["text_body"], "Bio for Artist\n\n---------- Forwarded message ----------\nFrom: Andrew\nSent: Tuesday\n\nThe bio.", "a forward keeps what it forwards");
     }
 }

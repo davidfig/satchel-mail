@@ -15,7 +15,7 @@ pub(crate) fn is_attribution_line(line: &str) -> bool {
 /// Where quoted history starts at line `i`, beyond what one line shows: an
 /// "On X wrote:" wrapped over two or three lines, an Outlook rule (a line of
 /// underscores) or an Outlook header block ("From: …" then "Sent: …").
-fn quote_starts_at(lines: &[&str], i: usize) -> bool {
+pub(crate) fn quote_starts_at(lines: &[&str], i: usize) -> bool {
     let l = lines[i].trim();
     if l.len() >= 20 && l.chars().all(|c| c == '_') {
         return true;

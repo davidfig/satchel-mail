@@ -21,11 +21,12 @@ const TRACKING_PARAMS: &[&str] = &[
 const TRACKING_PREFIXES: &[&str] = &["utm_", "pk_", "mtm_", "hsa_", "_bta_", "ga_"];
 
 /// What a message added, as agents read it: its text without quoted
-/// history, cleaned by [`agent_text`]. A plain-text part laid out in columns
+/// history (but with what a forward forwards, see [`crate::strip_history`]),
+/// cleaned by [`agent_text`]. A plain-text part laid out in columns
 /// (as some retailers send, with links chopped between them) gives way to
 /// the HTML part's text.
 pub fn agent_body(p: &crate::Parsed) -> String {
-    agent_text(&crate::strip_quotes(&agent_source(&p.text, p.html.as_deref())))
+    agent_text(&crate::strip_history(&agent_source(&p.text, p.html.as_deref()), &p.subject))
 }
 
 /// The text agents should start from: the plain text, or the HTML part's

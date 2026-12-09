@@ -151,11 +151,12 @@ impl Engine {
             store.reset_indexed()?;
             store.set_setting("search_index", &"fts5-v1")?;
         }
-        // AI folder text is cleaned for agents (0075): rewrite every thread
-        // once, in the background, so older files match.
-        if opts.mode == Mode::Full && store.get_setting::<String>("ai_folder_text")?.as_deref() != Some("agent-v1") {
+        // AI folder text is cleaned for agents (0075), and forwards keep
+        // what they forward (v2): rewrite every thread once, in the
+        // background, so older files match.
+        if opts.mode == Mode::Full && store.get_setting::<String>("ai_folder_text")?.as_deref() != Some("agent-v2") {
             store.reset_mirrored()?;
-            store.set_setting("ai_folder_text", &"agent-v1")?;
+            store.set_setting("ai_folder_text", &"agent-v2")?;
         }
         Self::with_parts(store, blobs, opts)
     }

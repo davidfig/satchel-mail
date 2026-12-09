@@ -56,7 +56,8 @@ are still waiting. Older attachments are removed as they age out; their
 names are still in `thread.md` and `history/`. Ask the user for one you need.
 
 In `thread.md`, each message shows only what it added: quoted earlier
-messages are removed. A message marked `body: not downloaded yet` shows
+messages are removed. A forward keeps what it forwards, under a
+`---------- Forwarded message ----------` line. A message marked `body: not downloaded yet` shows
 only a short preview. Text is cleaned to save you reading: tracking is
 removed from links, and a link that is still long or goes through a
 click tracker is cut to its host (`https://links.shop.example/…`). Ask
