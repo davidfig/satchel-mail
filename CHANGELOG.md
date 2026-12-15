@@ -11,6 +11,10 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.31 (2026-12-15)
+
+- Pausing partway through typing an address no longer shows a "Save draft failed: Invalid To header" error. The draft saved to your mail server leaves out an address until you finish typing it; the draft on your computer keeps everything you typed.
+
 ## 0.1.30 (2026-12-09)
 
 - AI agents reading your Satchel folder now see the whole of a forwarded email, not just the note added on top. Before, a forward from Outlook, Gmail or Apple Mail was trimmed like a reply's quoted history, so the forwarded message was missing. Every conversation in the folder is rewritten once after you update.
