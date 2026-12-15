@@ -54,3 +54,26 @@ async fn addresses_that_could_inject_headers_are_refused() {
     engine.handle(&Caller::User, Command::SaveDraft { draft: typing.clone() }).await.unwrap();
     assert!(engine.handle(&Caller::User, Command::Send { draft: typing }).await.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_half_typed_address_stays_out_of_the_servers_draft() {
+    let (engine, fake, account, _dir) = setup().await;
+    let half = ["bo", "bo@", "bo@x", "bo@x.", "bo smith@x.test", "a@b@x.test"];
+    let draft = Draft {
+        account_id: account.clone(),
+        to: half.iter().map(|a| Address::new(*a)).chain([Address::new("carol@x.test")]).collect(),
+        cc: vec![Address::new("da")],
+        subject: "Typing".into(),
+        ..Default::default()
+    };
+    let saved = engine.handle(&Caller::User, Command::SaveDraft { draft }).await.unwrap();
+    wait_for(|| !fake.drafts.lock().unwrap().is_empty()).await;
+    let p = satchel_mime::parse(&fake.drafts.lock().unwrap()[0]).unwrap();
+    assert_eq!(p.to.iter().map(|a| a.email.as_str()).collect::<Vec<_>>(), ["carol@x.test"]);
+    assert!(p.cc.is_empty());
+    assert_eq!(p.subject, "Typing");
+    // What was typed is still in the draft.
+    let (local, _) = engine.store().get_draft(saved["draft_id"].as_str().unwrap()).unwrap().unwrap();
+    assert_eq!(local.to.len(), half.len() + 1);
+    assert_eq!(local.cc[0].email, "da");
+}

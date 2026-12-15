@@ -205,11 +205,16 @@ impl Engine {
             && let Some(id) = &d.id {
                 extra.push(("X-Satchel-Draft-Id".into(), id.clone()));
             }
+        // Autosave can catch an address half typed, and Gmail refuses the whole
+        // draft over it. The local draft keeps it; the server copy waits.
+        let rcpts = |list: &[Address]| -> Vec<Address> {
+            list.iter().filter(|a| !for_draft_folder || crate::mail::drafts::is_finished_address(&a.email)).cloned().collect()
+        };
         let o = satchel_mime::Outgoing {
             from,
-            to: d.to.clone(),
-            cc: d.cc.clone(),
-            bcc: d.bcc.clone(),
+            to: rcpts(&d.to),
+            cc: rcpts(&d.cc),
+            bcc: rcpts(&d.bcc),
             subject: d.subject.clone(),
             text: d.body_text.clone(),
             html: d.body_html.clone(),

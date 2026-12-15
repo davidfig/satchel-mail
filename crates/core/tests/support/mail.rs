@@ -43,6 +43,8 @@ pub struct Fake {
     pub dkim_checks: std::sync::atomic::AtomicUsize,
     /// Raw messages handed to the server to send.
     pub sent: Mutex<Vec<Vec<u8>>>,
+    /// Raw drafts saved to the server.
+    pub drafts: Mutex<Vec<Vec<u8>>>,
     /// Each send's envelope sender, whether it was a send-as address, and the
     /// SMTP server it was routed through (0072).
     pub routes: Mutex<Vec<(String, bool, Option<SmtpRelay>)>>,
@@ -142,6 +144,9 @@ impl MailProvider for Fake {
             ResolvedOp::DeleteMailbox { .. } => "mailbox_delete",
         };
         self.applied.lock().unwrap().push(name.into());
+        if let ResolvedOp::SaveDraft { raw, .. } = op {
+            self.drafts.lock().unwrap().push(raw.clone());
+        }
         if let ResolvedOp::Send { raw, from, send_as, smtp, .. } = op {
             self.sent.lock().unwrap().push(raw.clone());
             self.routes.lock().unwrap().push((from.clone(), *send_as, smtp.clone()));

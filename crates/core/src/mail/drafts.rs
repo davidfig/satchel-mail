@@ -212,10 +212,21 @@ pub(crate) fn check_addresses(d: &Draft, complete: bool) -> Result<()> {
     for a in d.to.iter().chain(&d.cc).chain(&d.bcc) {
         let e = a.email.as_str();
         let safe = !e.chars().any(|c| c.is_control() || "<>\"\\".contains(c));
-        let whole = e.split_once('@').is_some_and(|(l, h)| !l.is_empty() && !h.is_empty()) && !e.chars().any(|c| c.is_whitespace() || ",;:()[]".contains(c));
-        if !safe || (complete && !whole) {
+        if !safe || (complete && !is_whole_address(e)) {
             return Err(invalid(format!("invalid address: {}", e.escape_debug())));
         }
     }
     Ok(())
+}
+
+/// Something on both sides of an `@`, and nothing that separates addresses.
+fn is_whole_address(e: &str) -> bool {
+    e.split_once('@').is_some_and(|(l, h)| !l.is_empty() && !h.is_empty()) && !e.chars().any(|c| c.is_whitespace() || ",;:()[]".contains(c))
+}
+
+/// Whether an address in a draft looks fully typed: whole, with a dotted
+/// domain (`bob@x.test`, not `bob@x` or `bob@x.`). Stricter than what can be
+/// sent, as it only decides what the server's copy of a draft shows.
+pub(crate) fn is_finished_address(e: &str) -> bool {
+    is_whole_address(e) && e.split_once('@').is_some_and(|(_, h)| h.contains('.') && !h.contains('@') && h.split('.').all(|label| !label.is_empty()))
 }
