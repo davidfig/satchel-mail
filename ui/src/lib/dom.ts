@@ -223,6 +223,13 @@ const ICONS: Record<string, string> = {
   expand: '<path d="M11.5 3.5h5v5M8.5 16.5h-5v-5"/><path d="M16.5 3.5L11 9M3.5 16.5L9 11"/>',
   collapse: '<path d="M16.5 8.5h-5v-5M3.5 11.5h5v5"/><path d="M11.5 8.5L17 3M8.5 11.5L3 17"/>',
   file: '<path d="M5 2.5h6.5l4 4v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1z"/><path d="M11.5 2.5v4h4"/>',
+  bold: '<path d="M6 3.5h5a3.2 3.2 0 0 1 0 6.5H6z"/><path d="M6 10h6a3.2 3.2 0 0 1 0 6.5H6z"/>',
+  italic: '<path d="M8.5 3.5h6M5.5 16.5h6M12 3.5l-4 13"/>',
+  link: '<path d="M8.5 11.5a3.2 3.2 0 0 0 4.6 0l2.6-2.6a3.2 3.2 0 0 0-4.6-4.6l-1 1"/><path d="M11.5 8.5a3.2 3.2 0 0 0-4.6 0l-2.6 2.6a3.2 3.2 0 0 0 4.6 4.6l1-1"/>',
+  bullets: '<circle cx="4" cy="5" r=".8"/><circle cx="4" cy="10" r=".8"/><circle cx="4" cy="15" r=".8"/><path d="M8 5h9M8 10h9M8 15h9"/>',
+  numbers: '<path d="M3 4l1.2-.8V7"/><path d="M2.8 13.6c.3-1.2 2.4-1 2.2.3-.1.8-2.2 1.6-2.2 2.6H5"/><path d="M8.5 5H17M8.5 10H17M8.5 15H17"/>',
+  quote: '<path d="M4 4v12"/><path d="M8 5.5h9M8 10h9M8 14.5h6"/>',
+  format: '<path d="M2.5 15.5L7 4.5l4.5 11M4 12h6"/><path d="M17.5 10v5.5M17.5 12.8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"/>',
   copy: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M13 7V4.5a1 1 0 0 0-1-1H4.5a1 1 0 0 0-1 1V12a1 1 0 0 0 1 1H7"/>',
 };
 

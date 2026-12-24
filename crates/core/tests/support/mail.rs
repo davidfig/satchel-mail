@@ -33,6 +33,8 @@ pub struct Fake {
     /// Folders on the "server": (remote id, name, path). Remote ids follow the
     /// path, like IMAP, so renames change them.
     pub folders: Mutex<Vec<(String, String, String)>>,
+    /// Account of each flag change pushed to the server.
+    pub flagged_on: Mutex<Vec<String>>,
     /// Remote mailbox of each move pushed to the server.
     pub moves: Mutex<Vec<String>>,
     /// Remote ids of the messages each move acted on.
@@ -124,9 +126,12 @@ impl MailProvider for Fake {
         self.raw_fetches.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.originals.lock().unwrap().get(&msg.remote_id).cloned().ok_or_else(|| anyhow::anyhow!("not on the server"))
     }
-    async fn apply(&self, _ctx: &SyncCtx, op: &ResolvedOp) -> Result<ApplyOutcome> {
+    async fn apply(&self, ctx: &SyncCtx, op: &ResolvedOp) -> Result<ApplyOutcome> {
         while self.hold_ops.load(std::sync::atomic::Ordering::Relaxed) {
             tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        if let ResolvedOp::SetFlags { .. } = op {
+            self.flagged_on.lock().unwrap().push(ctx.account.id.clone());
         }
         if let ResolvedOp::Labels { add, remove, .. } = op {
             self.labels.lock().unwrap().push((add.clone(), remove.clone()));

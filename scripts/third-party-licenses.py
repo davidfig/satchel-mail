@@ -132,10 +132,17 @@ def crates(triple):
 
 
 def npm_packages():
-    ui = ROOT / 'ui'
-    for name in sorted(json.loads((ui / 'package.json').read_text(encoding='utf-8')).get('dependencies', {})):
-        pkg = ui / 'node_modules' / name
-        manifest = json.loads((pkg / 'package.json').read_text(encoding='utf-8'))
+    modules = ROOT / 'ui' / 'node_modules'
+    read = lambda folder: json.loads((folder / 'package.json').read_text(encoding='utf-8'))
+    found, todo = {}, list(read(modules.parent).get('dependencies', {}))
+    # The packages they bring in are bundled too.
+    while todo:
+        name = todo.pop()
+        if name not in found:
+            found[name] = read(modules / name)
+            todo += found[name].get('dependencies', {})
+    for name, manifest in sorted(found.items()):
+        pkg = modules / name
         author = manifest.get('author') or f'the {name} authors'
         if isinstance(author, dict):
             author = author.get('name', name)

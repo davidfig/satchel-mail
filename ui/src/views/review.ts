@@ -8,7 +8,8 @@ import { errorToast, modal, toast } from '../lib/ui';
 import { store } from '../state';
 import type { CalEvent, Contact, Draft, OccurrenceEdit, Proposal, ProposalAction } from '../types';
 import { agentPromptBlock } from './agent-prompt';
-import { openComposer, sendWithUndo } from './mail/composer';
+import { openComposer } from './mail/composer';
+import { sendWithUndo } from './mail/sending';
 import { eventRepeatText } from '../lib/repeat-text';
 
 // Not 'labels': adding Trash or Junk as a label moves mail there (0040 second pass, #3).

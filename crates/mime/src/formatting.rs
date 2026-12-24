@@ -8,41 +8,81 @@ use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::states::RawKind;
 use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
 
-use crate::parse;
+use crate::html::{MAX_HTML_BYTES, sanitize};
+use crate::original::with_pictures;
+use crate::{Picture, parse};
 
-/// A message as a plain text draft: see [`plain_draft`].
+/// A message as a draft to edit: see [`editable_draft`].
 #[derive(Debug, Default)]
-pub struct PlainDraft {
+pub struct EditableBody {
     pub text: String,
-    /// Ids of the attachments to carry over.
+    /// Its formatting, if it has some and the composer can edit it all.
+    pub html: Option<String>,
+    /// The pictures `html` shows.
+    pub pictures: Vec<Picture>,
+    /// Ids of the attachments to carry over as files.
     pub attachments: Vec<String>,
-    /// Something is lost: formatting, or pictures in the text.
+    /// Something is lost: formatting or pictures the composer can't edit.
     pub loses_formatting: bool,
 }
 
-/// What a plain text draft can keep of a message: all its text, and every
-/// file but the pictures its HTML shows.
-pub fn plain_draft(raw: &[u8]) -> PlainDraft {
-    let Some(p) = parse(raw) else { return PlainDraft::default() };
-    let html = p.html.as_deref().unwrap_or_default();
-    PlainDraft {
-        loses_formatting: has_formatting(html),
+/// What the composer can keep of a message: all its text, its files, and its
+/// formatting and pictures if they're all of the kinds it can edit (0095).
+pub fn editable_draft(raw: &[u8]) -> EditableBody {
+    let Some(p) = parse(raw) else { return EditableBody::default() };
+    let source = p.html.as_deref().unwrap_or_default();
+    let too_long = source.len() > MAX_HTML_BYTES;
+    let mut out = EditableBody {
+        // Past the limit its end is missing.
+        loses_formatting: too_long || has_formatting(source),
         attachments: p.attachments.iter().filter(|a| !a.inline).map(|a| a.id.clone()).collect(),
-        text: p.text,
+        ..Default::default()
+    };
+    if out.loses_formatting && !too_long && editable(source) {
+        let mut remote = false;
+        let (html, pictures) = with_pictures(raw, &p, |inline| {
+            let s = sanitize(source, false, inline, false);
+            remote = s.had_remote_content;
+            s.html
+        });
+        // Every picture must be one we have, or saving would drop it.
+        let shown = html.matches("<img").count();
+        let known = html.matches("src=\"cid:").count() + ["png", "jpeg", "gif", "webp"].iter().map(|t| html.matches(&format!("src=\"data:image/{t};base64,")).count()).sum::<usize>();
+        if !remote && shown == known && pictures.len() == p.attachments.iter().filter(|a| a.inline).count() {
+            out.loses_formatting = false;
+            out.html = Some(html);
+            out.pictures = pictures.into_iter().map(|p| p.picture).collect();
+        }
     }
+    out.text = p.text;
+    out
 }
 
 /// Elements plain text keeps: paragraphs, line breaks, quotes, and the
 /// wrappers mail apps put around everything.
 const KEPT: &[&str] = &["html", "head", "body", "meta", "base", "title", "style", "script", "div", "p", "br", "wbr", "span", "blockquote", "pre", "a", "o:p"];
 
+/// Elements the composer can edit besides.
+const EDITED: &[&str] = &["b", "strong", "i", "em", "ul", "ol", "li", "img"];
+
+/// Whether all of this HTML's formatting is of the kinds the composer has:
+/// bold, italic, links, lists, quotes and pictures.
+fn editable(html: &str) -> bool {
+    !read(html, true)
+}
+
 /// Whether turning this HTML into plain text loses something the writer
 /// would notice: bold, lists, tables, pictures, named links. Unknown
 /// elements count, so it errs towards asking.
 pub fn has_formatting(html: &str) -> bool {
+    read(html, false)
+}
+
+/// Whether the HTML has formatting; with `rich`, only what the composer can't edit.
+fn read(html: &str, rich: bool) -> bool {
     let input = BufferQueue::default();
     input.push_back(StrTendril::from_slice(html));
-    let tok = Tokenizer::new(Sink::default(), TokenizerOpts::default());
+    let tok = Tokenizer::new(Sink { rich, ..Default::default() }, TokenizerOpts::default());
     let _ = tok.feed(&input);
     tok.end();
     tok.sink.found.get()
@@ -50,6 +90,7 @@ pub fn has_formatting(html: &str) -> bool {
 
 #[derive(Default)]
 struct Sink {
+    rich: bool,
     found: Cell<bool>,
     /// The open link's address and its text so far.
     link: RefCell<Option<(String, String)>>,
@@ -78,6 +119,7 @@ impl Sink {
         if t.kind == TagKind::EndTag {
             if name == "a"
                 && let Some((href, text)) = self.link.take()
+                && !self.rich
                 && !text.trim().is_empty()
                 && !bare(&text).eq_ignore_ascii_case(bare(&href))
             {
@@ -87,7 +129,10 @@ impl Sink {
         }
         let attr = |n: &str| t.attrs.iter().find(|a| &*a.name.local == n).map(|a| &*a.value);
         let aligned = attr("align").is_some_and(|a| !a.trim().eq_ignore_ascii_case("left"));
-        if !KEPT.contains(&name) || aligned || attr("style").is_some_and(styled) {
+        let known = KEPT.contains(&name) || (self.rich && EDITED.contains(&name));
+        // What a style block does isn't read, so it may be anything.
+        let unread = self.rich && (name == "style" || (name == "a" && attr("href").is_some_and(|h| !followed(h))));
+        if !known || aligned || unread || attr("style").is_some_and(|s| styled(s, self.rich, name == "blockquote")) {
             self.found.set(true);
         }
         match name {
@@ -105,18 +150,25 @@ impl Sink {
     }
 }
 
+/// Whether it's a kind of link the composer keeps.
+fn followed(href: &str) -> bool {
+    let h = href.trim().to_ascii_lowercase();
+    ["http://", "https://", "mailto:"].iter().any(|p| h.starts_with(p))
+}
+
 /// Whether a style attribute shows: not the font, size and black text mail
-/// apps write on everything.
-fn styled(style: &str) -> bool {
+/// apps write on everything. With `rich`, bold and italic don't count. A quote's
+/// own indent never does.
+fn styled(style: &str, rich: bool, quote: bool) -> bool {
     style.split(';').filter_map(|d| d.split_once(':')).any(|(prop, value)| {
         let value = value.to_ascii_lowercase().replace("!important", "").split_whitespace().collect::<String>();
         let is = |plain: &[&str]| plain.contains(&value.as_str()) || matches!(value.as_str(), "inherit" | "initial" | "unset" | "");
         match prop.trim().to_ascii_lowercase().as_str() {
             "font" => ["bold", "italic", "oblique", "700", "800", "900"].iter().any(|w| value.contains(w)),
-            "margin-left" | "padding-left" => value.contains(|c: char| ('1'..='9').contains(&c)),
+            "margin-left" | "padding-left" => !quote && value.contains(|c: char| ('1'..='9').contains(&c)),
             "background-image" => !is(&["none"]),
-            "font-weight" => !is(&["normal", "400"]),
-            "font-style" => !is(&["normal"]),
+            "font-weight" => !is(&["normal", "400"]) && (!rich || !["bold", "700"].contains(&value.as_str())),
+            "font-style" => !is(&["normal"]) && (!rich || value != "italic"),
             "text-decoration" | "text-decoration-line" => !is(&["none"]) && !value.starts_with("none"),
             "text-align" => !is(&["left", "start"]),
             "color" => !is(&["black", "windowtext", "#000", "#000000", "rgb(0,0,0)", "#222", "#222222", "rgb(34,34,34)"]),
@@ -135,7 +187,7 @@ fn bare(s: &str) -> &str {
 
 #[cfg(test)]
 mod tests {
-    use super::{has_formatting, plain_draft};
+    use super::{editable_draft, has_formatting};
 
     #[test]
     fn what_mail_apps_wrap_plain_drafts_in_is_not_formatting() {
@@ -175,13 +227,40 @@ mod tests {
         let mail = |parts: &[String]| format!("Subject: x\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{}--b--\r\n", parts.concat()).into_bytes();
         let pdf = part("application/pdf; name=\"a.pdf\"\r\nContent-Disposition: inline; filename=\"a.pdf\"", "PDF");
         for (kind, before, after) in [("text/plain", "BEFORE", "AFTER"), ("text/html", "<div>BEFORE</div>", "<div>AFTER</div>")] {
-            let d = plain_draft(&mail(&[part(kind, before), pdf.clone(), part(kind, after)]));
+            let d = editable_draft(&mail(&[part(kind, before), pdf.clone(), part(kind, after)]));
             assert_eq!(d.text, "BEFORE\n\nAFTER", "{kind}");
             assert_eq!(d.attachments.len(), 1, "{kind}");
             assert!(!d.loses_formatting, "{kind}");
         }
-        // A picture the HTML shows can't be kept; that counts as a loss.
-        let d = plain_draft(&mail(&[part("text/html", "<div>Hi <img src=\"cid:logo\"></div>"), part("image/png\r\nContent-ID: <logo>\r\nContent-Disposition: inline", "PNG")]));
-        assert!(d.attachments.is_empty() && d.loses_formatting);
+        // Bold, lists, links and pictures can be edited.
+        let picture = || part("image/png\r\nContent-ID: <logo>\r\nContent-Disposition: inline", "PNG");
+        let d = editable_draft(&mail(&[part("text/html", "<ul><li><b>Hi</b> <a href=\"https://x.test/a\">there</a> <img src=\"cid:logo\"></li></ul>"), picture()]));
+        let html = d.html.unwrap();
+        assert!(d.attachments.is_empty() && !d.loses_formatting && d.pictures.len() == 1);
+        assert!(html.contains("<b>Hi</b>") && html.contains(&format!("cid:{}", d.pictures[0].content_id)), "{html}");
+        // One the editor can't show, and one cut short.
+        for html in ["<b>x</b><img src=\"data:image/bmp;base64,AAAA\">".to_string(), format!("<b>x</b>{}", "word ".repeat(500_000))] {
+            assert!(editable_draft(&mail(&[part("text/html", &html)])).loses_formatting);
+        }
+        // As this composer and Gmail write them.
+        for html in [
+            r#"<div>a</div><blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex"><div><b>q</b></div></blockquote><ol start="3" style="margin:0"><li>x</li></ol>"#,
+            r#"<div dir="ltr"><b>x</b><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">q</blockquote></div>"#,
+        ] {
+            let d = editable_draft(&mail(&[part("text/html", html)]));
+            assert!(!d.loses_formatting && d.html.is_some(), "{html}");
+        }
+        // Anything else would be lost, and then so is all of it.
+        for html in [
+            "<table><tr><td><b>1</b></td></tr></table><img src=\"cid:logo\">",
+            "<b>x</b><u>y</u>",
+            "<b>x</b> <img src=\"cid:logo\"><img src=\"cid:other\">",
+            "<b>x</b> <img src=\"cid:logo\"><img src=\"https://x.test/a.png\">",
+            "<style>.r{color:red}</style><b class=r>x</b><img src=\"cid:logo\">",
+            "<b>x</b><a href=\"ftp://x.test/a\">y</a>",
+        ] {
+            let d = editable_draft(&mail(&[part("text/html", html), picture()]));
+            assert!(d.loses_formatting && d.html.is_none(), "{html}");
+        }
     }
 }

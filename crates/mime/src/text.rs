@@ -144,11 +144,7 @@ pub fn forward_subject(s: &str) -> String {
 }
 
 pub fn quote_for_reply(text: &str, from: Option<&Address>, date: Option<DateTime<Utc>>) -> String {
-    let who = from.map(|a| a.display()).unwrap_or_else(|| "someone".into());
-    let when = date
-        .map(|d| d.format("%a, %b %-d, %Y at %-I:%M %p UTC").to_string())
-        .unwrap_or_default();
-    let mut out = format!("\n\nOn {when}, {who} wrote:\n");
+    let mut out = format!("\n\n{}\n", reply_line(from, date));
     for line in text.lines() {
         if line.starts_with('>') {
             out.push('>');
@@ -161,8 +157,22 @@ pub fn quote_for_reply(text: &str, from: Option<&Address>, date: Option<DateTime
     out
 }
 
+/// "On …, Bob wrote:", the line above a reply's quote.
+pub(crate) fn reply_line(from: Option<&Address>, date: Option<DateTime<Utc>>) -> String {
+    let who = from.map(|a| a.display()).unwrap_or_else(|| "someone".into());
+    let when = date
+        .map(|d| d.format("%a, %b %-d, %Y at %-I:%M %p UTC").to_string())
+        .unwrap_or_default();
+    format!("On {when}, {who} wrote:")
+}
+
 pub fn forward_body(p: &Parsed) -> String {
-    let mut out = String::from("\n\n---------- Forwarded message ---------\n");
+    format!("\n\n{}\n{}", forward_header(p), p.text)
+}
+
+/// The divider and From/Date/Subject/To lines above a forwarded message.
+pub(crate) fn forward_header(p: &Parsed) -> String {
+    let mut out = String::from("---------- Forwarded message ---------\n");
     if let Some(f) = &p.from {
         out.push_str(&format!("From: {}\n", f.display()));
     }
@@ -176,7 +186,5 @@ pub fn forward_body(p: &Parsed) -> String {
             p.to.iter().map(|a| a.display()).collect::<Vec<_>>().join(", ")
         ));
     }
-    out.push('\n');
-    out.push_str(&p.text);
     out
 }

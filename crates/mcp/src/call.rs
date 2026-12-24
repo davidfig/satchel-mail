@@ -112,7 +112,7 @@ impl SatchelMcp {
                 let msg = self.run(Command::GetMessage { message_id: message_id.clone() }).await?;
                 let thread_id = msg.get("thread_id").and_then(Value::as_str).unwrap_or_default().to_string();
                 let mode = if a.get("reply_all").and_then(Value::as_bool).unwrap_or(false) { ReplyMode::ReplyAll } else { ReplyMode::Reply };
-                let tmpl = self.engine.handle(&Caller::User, Command::ComposeReply { message_id, mode }).await.map_err(|e| e.message)?;
+                let tmpl = self.engine.handle(&Caller::User, Command::ComposeReply { message_id, mode, include_original: false }).await.map_err(|e| e.message)?;
                 let mut draft: Draft = serde_json::from_value(tmpl).map_err(|e| e.to_string())?;
                 draft.body_text = format!("{}{}", body.trim_end(), draft.body_text);
                 draft.cc.extend(addrs("cc")?);
@@ -130,10 +130,8 @@ impl SatchelMcp {
                     bcc: vec![],
                     subject: req("subject")?,
                     body_text: req("body_text")?,
-                    body_html: None,
-                    in_reply_to: None,
-                    forward_of: None,
                     attachments: vec![],
+                    ..Default::default()
                 };
                 self.run(propose(ProposalAction::Draft { draft }, ids("source_thread_ids")?)).await
             }

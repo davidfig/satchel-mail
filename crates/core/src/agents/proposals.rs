@@ -25,6 +25,9 @@ impl Engine {
         // Review shows only the plain text, so that is all an agent draft carries.
         if let ProposalAction::Draft { draft } = &mut action {
             draft.body_html = None;
+            draft.include_original = false;
+            draft.leave_out.clear();
+            draft.attachments.iter_mut().for_each(|a| a.content_id = None);
             if let Some(a) = draft.attachments.iter().find(|a| !is_plain_mime_type(&a.mime_type)) {
                 return Err(invalid(format!("attachment {:?} has an invalid MIME type; use a plain type/subtype", a.filename)));
             }

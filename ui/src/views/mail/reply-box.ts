@@ -7,7 +7,8 @@ import { displayName, shortName } from '../../lib/format';
 import { errorToast, toast } from '../../lib/ui';
 import type { Draft, Proposal, ReplyMode, Thread } from '../../types';
 import { splitQuote } from '../../lib/thread';
-import { openComposer, sendWithUndo } from './composer';
+import { openComposer } from './composer';
+import { sendWithUndo } from './sending';
 import { type Mine, mineFor } from './conversation';
 import { warnings } from './message-body';
 

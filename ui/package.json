@@ -11,7 +11,15 @@
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
-    "@tauri-apps/api": "2.12.4"
+    "@tauri-apps/api": "2.12.4",
+    "prosemirror-commands": "1.7.3",
+    "prosemirror-history": "1.5.3",
+    "prosemirror-keymap": "1.2.3",
+    "prosemirror-model": "1.26.0",
+    "prosemirror-schema-list": "1.6.1",
+    "prosemirror-state": "1.4.4",
+    "prosemirror-transform": "1.13.1",
+    "prosemirror-view": "1.45.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.4",

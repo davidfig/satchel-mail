@@ -44,8 +44,8 @@ impl Engine {
                 let Some((draft, _)) = self.store.get_draft(draft_id)? else { return Ok(()) };
                 // Without them the draft is still worth keeping on the server,
                 // and other changes are waiting behind this one.
-                if let Err(e) = self.fetch_forwarded(&draft).await {
-                    warn!(account = %ctx.account.email, "saving a forward's draft without its attachments: {e:#}");
+                if let Err(e) = self.fetch_original(&draft).await {
+                    warn!(account = %ctx.account.email, "saving a draft without all of the message it answers or forwards: {e:#}");
                 }
                 // It may have been changed or discarded meanwhile.
                 let Some((draft, _)) = self.store.get_draft(draft_id)? else { return Ok(()) };
@@ -91,9 +91,17 @@ impl Engine {
                     Some(d) => self.server_draft_ref(ctx, d)?,
                     None => None,
                 };
+                // A reply can go out from another account than the original's:
+                // that one's ids mean nothing here.
+                let original_account = match p.get("reply_to_message").and_then(Value::as_str) {
+                    Some(m) => self.store.message_row(m)?.map(|m| m.summary.account_id),
+                    None => None,
+                };
+                let same_account = original_account.as_ref() == Some(&ctx.account.id);
                 let thread_remote_id = p
                     .get("reply_to_message")
                     .and_then(Value::as_str)
+                    .filter(|_| same_account)
                     .and_then(|m| self.store.message_ref(m).ok().flatten())
                     .and_then(|r| r.remote_thread_id);
                 let (send_as, smtp) = self.send_route(&ctx.account, &from)?;
@@ -126,7 +134,11 @@ impl Engine {
                         let mut f = r.flags.clone();
                         f.answered = true;
                         self.store.set_flags(orig, &f)?;
-                        let _ = mail.apply(ctx, &ResolvedOp::SetFlags { messages: vec![r], seen: None, flagged: None, answered: Some(true) }).await;
+                        if same_account {
+                            let _ = mail.apply(ctx, &ResolvedOp::SetFlags { messages: vec![r], seen: None, flagged: None, answered: Some(true) }).await;
+                        } else if let Some(account) = original_account {
+                            self.enqueue(&account, "flags", json!({ "message_ids": [orig], "answered": true }), &op.actor)?;
+                        }
                     }
                     anyhow::Ok(())
                 };
@@ -185,36 +197,7 @@ impl Engine {
             },
             None => (None, vec![]),
         };
-        let mut attachments: Vec<(String, String, Vec<u8>)> = vec![];
-        for a in &d.attachments {
-            attachments.push((a.filename.clone(), a.mime_type.clone(), base64::engine::general_purpose::STANDARD.decode(&a.data_base64)?));
-        }
-        if let Some(fwd) = &d.forward_of {
-            let m = self.store.message_row(fwd)?;
-            // Only the account's own mail goes out from it.
-            if m.as_ref().is_some_and(|m| m.summary.account_id != d.account_id) {
-                return Err(crate::error::invalid("can't forward a message from another account"));
-            }
-            let raw = m.as_ref().and_then(|m| m.blob_hash.as_ref()).and_then(|h| self.blobs.get(h).ok().flatten());
-            match (m, raw) {
-                (Some(m), Some(raw)) if !(m.partial && m.attachments.iter().any(|a| a.forwarded())) => {
-                    for a in m.attachments.iter().filter(|a| a.forwarded()) {
-                        if let Some((name, mime, data)) = satchel_mime::attachment_bytes(&raw, &a.id) {
-                            attachments.push((name, mime, data));
-                        }
-                    }
-                }
-                // The server's copy of a draft goes on without them; it's
-                // never sent from here without saying so.
-                _ if for_draft_folder => {}
-                (None, _) => {
-                    return Err(crate::error::invalid("the message you're forwarding was deleted, so its attachments can't be sent; copy the text into a new message to send it without them"));
-                }
-                (Some(_), _) => {
-                    return Err(crate::error::err(ErrorCode::Network, "the forwarded message's attachments aren't downloaded yet; open it, then send again"));
-                }
-            }
-        }
+        let body = self.outgoing_body(d, for_draft_folder)?;
         let from = crate::mail::send_as::sender(&acc, d.from.as_ref())?;
         let domain = from.email.split('@').nth(1).unwrap_or("satchel.local").to_string();
         let mut extra = vec![("X-Mailer".to_string(), "satchel.email".to_string())];
@@ -233,11 +216,12 @@ impl Engine {
             cc: rcpts(&d.cc),
             bcc: rcpts(&d.bcc),
             subject: d.subject.clone(),
-            text: d.body_text.clone(),
-            html: d.body_html.clone(),
+            text: body.text,
+            html: body.html,
+            pictures: body.pictures,
             in_reply_to: irt,
             references: refs,
-            attachments,
+            attachments: body.files,
             message_id: satchel_mime::new_message_id(&domain),
             date: chrono::Utc::now(),
             extra_headers: extra,

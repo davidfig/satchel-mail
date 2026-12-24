@@ -4,6 +4,7 @@
 pub(crate) mod drafts;
 pub(crate) mod favorites;
 pub(crate) mod folders;
+pub(crate) mod original;
 pub(crate) mod read;
 pub(crate) mod send_as;
 pub mod search;

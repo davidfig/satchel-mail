@@ -46,8 +46,6 @@ struct Sink {
     shown: RefCell<HashSet<String>>,
     /// Something came up after which the sanitizer might drop a picture.
     unsure: Cell<bool>,
-    /// The end of the text so far (styles too), as `url(` may come in pieces.
-    tail: RefCell<String>,
 }
 
 impl TokenSink for Sink {
@@ -55,26 +53,10 @@ impl TokenSink for Sink {
 
     fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
         match token {
-            Token::TagToken(tag) => return self.tag(&tag),
-            Token::CharacterTokens(s) if !self.unsure.get() => {
-                let mut tail = self.tail.borrow_mut();
-                tail.push_str(&s.to_ascii_lowercase());
-                if open_url(&tail) {
-                    self.unsure.set(true);
-                }
-                let keep = tail.char_indices().rev().nth(2).map_or(0, |(i, _)| i);
-                tail.drain(..keep);
-            }
-            _ => {}
+            Token::TagToken(tag) => self.tag(&tag),
+            _ => TokenSinkResult::Continue,
         }
-        TokenSinkResult::Continue
     }
-}
-
-/// Whether lowercase text has a `url(` that isn't closed. The sanitizer
-/// removes everything from there to the next `)`, tags included.
-fn open_url(s: &str) -> bool {
-    s.rfind("url(").is_some_and(|i| !s[i..].contains(')'))
 }
 
 impl Sink {
@@ -84,8 +66,7 @@ impl Sink {
             return TokenSinkResult::Continue;
         }
         // Outlook's own (`<o:p>`) are plain too.
-        let plain = PLAIN.contains(&name) || name.contains(':');
-        if !plain || t.attrs.iter().any(|a| &*a.name.local != "style" && open_url(&a.value.to_ascii_lowercase())) {
+        if !PLAIN.contains(&name) && !name.contains(':') {
             self.unsure.set(true);
         }
         match name {

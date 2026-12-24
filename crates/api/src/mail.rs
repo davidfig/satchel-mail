@@ -152,6 +152,7 @@ pub struct Attachment {
 impl Attachment {
     /// Whether a forward carries it: every attachment, and the pictures the
     /// message shows in place, which a plain text forward can't (0093).
+    /// One that keeps the original's layout shows those in place too (0094).
     pub fn forwarded(&self) -> bool {
         !self.inline || self.mime_type.starts_with("image/")
     }
@@ -360,8 +361,30 @@ pub struct Draft {
     /// Local message id this forwards (attachments are carried over).
     #[serde(default)]
     pub forward_of: Option<Id>,
+    /// Put the message this replies to or forwards below the text when it's
+    /// sent, as it looks (0094). `body_text` then holds only what was typed.
+    #[serde(default)]
+    pub include_original: bool,
+    /// Ids of the forwarded message's attachments to leave out.
+    #[serde(default)]
+    pub leave_out: Vec<Id>,
     #[serde(default)]
     pub attachments: Vec<OutgoingAttachment>,
+}
+
+/// The message a reply or forward passes on, to show in the composer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OriginalMessage {
+    /// The line or header block above it, then the message itself, sanitized
+    /// for display. None when it goes out as plain text.
+    pub html: Option<String>,
+    /// The same as quoted plain text, to edit instead.
+    pub text: String,
+    pub remote_images_allowed: bool,
+    pub remote_images_blocked: bool,
+    /// What a forward carries: its files, and pictures (`inline`) that are
+    /// files only if the original goes out as plain text.
+    pub attachments: Vec<Attachment>,
 }
 
 /// A message from Drafts, opened to finish it.
@@ -369,7 +392,7 @@ pub struct Draft {
 pub struct EditableDraft {
     #[serde(flatten)]
     pub draft: Draft,
-    /// The message has formatting or pictures in its text that `draft`
+    /// The message has formatting the composer can't edit, which `draft`
     /// leaves out, so saving it would lose them (0091).
     #[serde(default)]
     pub loses_formatting: bool,
@@ -381,6 +404,9 @@ pub struct OutgoingAttachment {
     pub mime_type: String,
     /// Base64 content.
     pub data_base64: String,
+    /// A picture `body_html` shows in place, as `cid:` and this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_id: Option<String>,
 }
 
 /// A saved search shown under Mail in the sidebar. It searches every folder

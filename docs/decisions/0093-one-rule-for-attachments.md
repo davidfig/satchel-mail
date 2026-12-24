@@ -1,6 +1,6 @@
 # 0093. One rule for what counts as an attachment
 
-- **Status:** Accepted
+- **Status:** Accepted; 0094 shows a forward's pictures in place instead of carrying them as files
 - **Date:** 2026-12-24
 
 ## Context

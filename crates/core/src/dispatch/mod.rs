@@ -231,10 +231,11 @@ impl Engine {
             }
             Command::Send { draft } => {
                 self.require_full()?;
-                self.fetch_forwarded(&draft).await?;
+                self.fetch_original(&draft).await?;
                 ok(json!({ "op_id": self.send(draft, &caller.actor())? }))
             }
-            Command::ComposeReply { message_id, mode } => ok(self.compose_reply(&message_id, mode).await?),
+            Command::ComposeReply { message_id, mode, include_original } => ok(self.compose_reply(&message_id, mode, include_original).await?),
+            Command::GetOriginal { message_id, forward } => ok(self.get_original(&message_id, forward).await?),
             Command::SuggestAddresses { prefix } => {
                 self.require_user(caller)?;
                 ok(self.suggest_addresses(prefix.trim())?)

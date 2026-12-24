@@ -71,7 +71,7 @@ async fn replies_default_to_the_address_the_mail_was_sent_to() {
     let reply = |rid, mode| {
         let engine = engine.clone();
         let mid = id(rid);
-        async move { serde_json::from_value::<Draft>(engine.handle(&Caller::User, Command::ComposeReply { message_id: mid, mode }).await.unwrap()).unwrap() }
+        async move { serde_json::from_value::<Draft>(engine.handle(&Caller::User, Command::ComposeReply { message_id: mid, mode, include_original: false }).await.unwrap()).unwrap() }
     };
 
     let r = reply("f1", ReplyMode::ReplyAll).await;

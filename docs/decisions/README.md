@@ -95,6 +95,8 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0088 | [Undo for delete, archive and move](0088-undo-moves.md) | Accepted |
 | 0089 | [Agents see what a forward forwards](0089-forwards-keep-what-they-forward.md) | Accepted |
 | 0090 | [Files dropped on a draft are attached](0090-drop-files-on-a-draft.md) | Accepted |
-| 0091 | [Ask before flattening a formatted draft](0091-ask-before-flattening-a-formatted-draft.md) | Accepted |
+| 0091 | [Ask before flattening a formatted draft](0091-ask-before-flattening-a-formatted-draft.md) | Accepted; narrowed by 0095 |
 | 0092 | [A message's text comes from all its parts](0092-text-from-every-part.md) | Accepted |
-| 0093 | [One rule for what counts as an attachment](0093-one-rule-for-attachments.md) | Accepted |
+| 0093 | [One rule for what counts as an attachment](0093-one-rule-for-attachments.md) | Accepted; pictures in forwards changed by 0094 |
+| 0094 | [Replies and forwards keep the original as it looks](0094-originals-go-out-as-they-look.md) | Accepted |
+| 0095 | [A small formatting editor, built on ProseMirror](0095-a-small-formatting-editor.md) | Accepted |

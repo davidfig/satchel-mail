@@ -12,13 +12,14 @@ export interface Dropped {
  *  `dragleave` also fires between elements, and WebKit doesn't say which. */
 const GONE_MS = 500;
 
-const zones = new WeakMap<Element, (d: Dropped) => void>();
+type Take = (d: Dropped, e: DragEvent) => void;
+const zones = new WeakMap<Element, Take>();
 let over: Element | null = null;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
 /** Lets files be dropped on `el`, which shows `label` over itself meanwhile.
- *  `el` must be positioned. */
-export function dropZone(el: HTMLElement, label: string, take: (d: Dropped) => void) {
+ *  `el` must be positioned. `take` also gets the event, for where in it they landed. */
+export function dropZone(el: HTMLElement, label: string, take: Take) {
   el.dataset.drop = label;
   zones.set(el, take);
 }
@@ -97,6 +98,6 @@ export function installDrops(doc: Document = document) {
     e.preventDefault();
     const zone = zoneAt(e);
     done();
-    if (zone) zones.get(zone)!(dropped(e.dataTransfer!));
+    if (zone) zones.get(zone)!(dropped(e.dataTransfer!), e);
   }, true);
 }

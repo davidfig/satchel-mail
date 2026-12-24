@@ -14,8 +14,25 @@
 .suggest { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; background: var(--panel); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }
 .suggest:empty { display: none; }
 .suggest-item { width: 100%; border: none; border-radius: 0; justify-content: flex-start; height: 32px; }
-.composer .body { flex: 1; border: none; border-radius: 0; padding: 14px 16px; resize: none; font-size: 14px; }
+/* The text and the message it answers scroll as one. */
+.composer-scroll { flex: 1; min-height: 0; overflow-y: auto; cursor: text; }
+.composer .body { padding: 14px 16px; font-size: 14px; line-height: 1.5; min-height: 84px; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }
 .composer .body:focus-visible { outline: none; }
+.composer .body ul, .composer .body ol { margin: 0; padding-left: 26px; }
+.composer .body blockquote { margin: 0 0 0 4px; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--text-2); }
+.composer .body a { color: var(--accent); cursor: text; }
+.composer .body img { max-width: 100%; height: auto; vertical-align: bottom; border-radius: 2px; }
+.composer .body img.ProseMirror-selectednode { outline: 2px solid var(--accent); outline-offset: 1px; }
+.composer .body img.ProseMirror-separator { display: inline; border: none; margin: 0; width: 1px; height: 1px; }
+.format-bar { position: absolute; z-index: 8; display: flex; align-items: center; gap: 2px; padding: 3px; background: var(--panel); border: 1px solid var(--line-2); border-radius: 9px; box-shadow: var(--shadow); }
+.format-bar[hidden] { display: none; }
+.format-bar .active { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.format-sep { width: 1px; height: 18px; margin: 0 3px; background: var(--line-2); }
+.link-address-field { display: grid; gap: 6px; min-width: min(380px, 70vw); }
+.original { margin: 4px 16px 16px; padding-left: 12px; border-left: 2px solid var(--line-2); cursor: default; }
+.original-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.original-head .grow { flex: 1; }
+.original-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); font-size: 14px; }
 .attach-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px; }
 .attach-list:not(:empty) { padding: 8px 16px; border-top: 1px solid var(--line); }
 .composer-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }

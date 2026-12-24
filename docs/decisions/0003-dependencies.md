@@ -48,6 +48,7 @@ Current third-party dependencies and why:
 | mac-notification-sys (macOS desktop) | sets which app new-mail notifications are posted as, so dev builds post as Satchel rather than Terminal. Already in the tree through the notification plugin, at the same version |
 | golemdocs viewer (vendored build, `ui/public/golemdocs/`, pinned by `scripts/vendor-golemdocs`) | drawing Word, OpenDocument, Markdown, HTML, MHTML and SVG attachments from a document model, in a sandboxed frame (0062). Not a package: a reviewed, reproducible build of one golemdocs commit, with its fonts (38 MB), committed so building Satchel never needs golemdocs |
 | @tauri-apps/api; dev: vite, typescript, @tauri-apps/cli, linkedom | UI ↔ Tauri bridge; build tools; linkedom gives `node --test` a DOM for the UI's quote-detection tests (small, no native code; a test-only stand-in for the browser's DOMParser) |
+| prosemirror-model, -state, -view, -transform, -history, -keymap, -commands, -schema-list | The message editor (0095): text editing in `contenteditable` that keeps undo, selection and input methods right in every browser. MIT; brings in only orderedmap, rope-sequence and w3c-keyname |
 
 Removed: tantivy (see 0014), rand, urlencoding, bytes, thiserror.
 

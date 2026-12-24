@@ -180,6 +180,8 @@ export interface OutgoingAttachment {
   filename: string;
   mime_type: string;
   data_base64: string;
+  /** A picture `body_html` shows in place, as `cid:` and this. */
+  content_id?: string | null;
 }
 
 export interface Draft {
@@ -195,12 +197,29 @@ export interface Draft {
   body_html?: string | null;
   in_reply_to?: Id | null;
   forward_of?: Id | null;
+  /** The message this replies to or forwards goes below the text as it looks
+   *  (0094); `body_text` holds only what was typed. */
+  include_original?: boolean;
+  /** Ids of the forwarded message's attachments to leave out. */
+  leave_out?: Id[];
   attachments: OutgoingAttachment[];
+}
+
+/** The message a reply or forward passes on, as the composer shows it. */
+export interface OriginalMessage {
+  /** Sanitized; null when it goes out as plain text. */
+  html: string | null;
+  /** The same as quoted plain text, to edit instead. */
+  text: string;
+  remote_images_allowed: boolean;
+  remote_images_blocked: boolean;
+  /** What a forward carries. Pictures (`inline`) are files only when the original goes out as text. */
+  attachments: Attachment[];
 }
 
 /** A message from Drafts, opened to finish it. */
 export interface EditableDraft extends Draft {
-  /** It has formatting or pictures in its text that saving would lose (0091). */
+  /** It has formatting the composer can't edit, which saving would lose (0091). */
   loses_formatting: boolean;
 }
 

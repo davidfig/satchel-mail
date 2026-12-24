@@ -145,12 +145,12 @@ async fn agent_drafts_are_plain_text_with_clean_attachment_types() {
     assert_eq!(kept.body_html, None);
     for bad in ["text/plain\r\nContent-Disposition: inline", "text/plain; name=x", "text", "a/b/c", "text/ plain"] {
         let mut d = draft.clone();
-        d.attachments = vec![OutgoingAttachment { filename: "a.txt".into(), mime_type: bad.into(), data_base64: "aGk=".into() }];
+        d.attachments = vec![OutgoingAttachment { filename: "a.txt".into(), mime_type: bad.into(), data_base64: "aGk=".into(), content_id: None }];
         let err = propose(&engine, &a, ProposalAction::Draft { draft: d }).await.unwrap_err();
         assert_eq!(err.code, ErrorCode::InvalidInput, "{bad:?}");
     }
     let mut d = draft;
-    d.attachments = vec![OutgoingAttachment { filename: "a.txt".into(), mime_type: "application/vnd.ms-excel".into(), data_base64: "aGk=".into() }];
+    d.attachments = vec![OutgoingAttachment { filename: "a.txt".into(), mime_type: "application/vnd.ms-excel".into(), data_base64: "aGk=".into(), content_id: None }];
     propose(&engine, &a, ProposalAction::Draft { draft: d }).await.unwrap();
 }
 

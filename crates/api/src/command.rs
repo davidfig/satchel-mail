@@ -108,7 +108,16 @@ pub enum Command {
     EditDraft { message_id: Id },
     Send { draft: Draft },
     /// Builds a reply/forward template for the composer.
-    ComposeReply { message_id: Id, mode: ReplyMode },
+    /// `include_original` asks for one that carries the original as it looks
+    /// (`Draft::include_original`) instead of quoted in its text.
+    ComposeReply {
+        message_id: Id,
+        mode: ReplyMode,
+        #[serde(default)]
+        include_original: bool,
+    },
+    /// The message a reply or forward passes on, as the composer shows it.
+    GetOriginal { message_id: Id, forward: bool },
     /// Address autocomplete from known correspondents.
     SuggestAddresses { prefix: String },
     /// Summary of what you have exchanged with one person, given any of their

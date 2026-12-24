@@ -1,6 +1,6 @@
 # 0091. Ask before flattening a formatted draft
 
-- **Status:** Accepted
+- **Status:** Accepted; since 0095 only drafts with formatting the composer can't edit ask
 - **Date:** 2026-12-24
 
 ## Context

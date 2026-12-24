@@ -66,6 +66,15 @@ fn html_to_text_links_and_wrapping() {
 }
 
 #[test]
+fn visible_text_leaves_out_hidden_elements() {
+    let html = "<b>Hi</b><div style=\"color:red;DISPLAY: none\">a<div>b</div>c</div><p>there</p><br style=\"display:none\">you";
+    assert_eq!(visible_text(html), "Hi\n\nthere\n\nyou");
+    assert!(html_to_text(html).contains('b'));
+    assert_eq!(visible_text("<map><area style=\"display:none\"></map><b>x</b>"), "x");
+    assert!(visible_text(&format!("{}end", "word ".repeat(MAX_HTML_BYTES / 4))).ends_with("end"));
+}
+
+#[test]
 fn html_to_text_blocks_lists_and_quotes() {
     // A whitespace-only list once crashed the old converter and stopped sync.
     assert_eq!(html_to_text("<p>Rate us</p><ul> </ul><ul><li>one</li></ul>"), "Rate us\n\n• one");
@@ -390,4 +399,14 @@ fn quotes_are_stripped_however_clients_mark_them() {
     // Ordinary sentences that look a little like these stay.
     let kept = "On Monday we meet.\nFrom: the team\nSee you.";
     assert_eq!(strip_quotes(kept), kept);
+}
+
+#[test]
+fn url_in_the_text_is_not_css() {
+    for (allow, text) in [(false, "Write url( and carry on, then url(x) too"), (true, "url(")] {
+        let s = sanitize_html(&format!("<style>p{{color:red}}</style><p>{text}</p><p>End</p>"), allow, &[]);
+        assert!(s.html.contains(text) && s.html.contains("End") && s.html.contains("color:red") && !s.had_remote_content, "{}", s.html);
+    }
+    let s = sanitize_html(r#"<p title="<style>">url(</p><style>p{background:url(https://t.test/a)}</style><p>End</p>"#, false, &[]);
+    assert!(s.had_remote_content && !s.html.contains("t.test") && s.html.contains("url(</p>") && s.html.contains("End"), "{}", s.html);
 }

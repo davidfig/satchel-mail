@@ -14,10 +14,21 @@ use super::*;
 /// Readable text for HTML-only mail: paragraphs kept, links written inline as
 /// `text (url)`, no markdown markers and no hard wrapping (the reader reflows).
 pub fn html_to_text(html: &str) -> String {
-    let (html, cut) = cap(html, MAX_HTML_BYTES);
+    read(html, Text::default())
+}
+
+/// The same, without elements styled `display:none`. For sanitized HTML, where
+/// every element is closed.
+pub fn visible_text(html: &str) -> String {
+    read(html, Text { visible_only: true, ..Default::default() })
+}
+
+fn read(html: &str, text: Text) -> String {
+    // Sanitized HTML was cut already, and has grown since.
+    let (html, cut) = if text.visible_only { (html, false) } else { cap(html, MAX_HTML_BYTES) };
     let input = BufferQueue::default();
     input.push_back(StrTendril::from_slice(html));
-    let tok = Tokenizer::new(Sink(RefCell::new(Text::default())), TokenizerOpts::default());
+    let tok = Tokenizer::new(Sink(RefCell::new(text)), TokenizerOpts::default());
     let _ = tok.feed(&input);
     tok.end();
     let out = std::mem::take(&mut tok.sink.0.borrow_mut().out);
@@ -38,6 +49,10 @@ const LINES: &[&str] = &[
     "address", "figcaption", "details", "summary", "caption",
 ];
 
+fn not_displayed(style: &str) -> bool {
+    style.to_ascii_lowercase().split_whitespace().collect::<String>().contains("display:none")
+}
+
 #[derive(Default)]
 struct Text {
     out: String,
@@ -48,6 +63,9 @@ struct Text {
     space: bool,
     /// The skipped element we're inside, if any.
     skip: Option<String>,
+    visible_only: bool,
+    /// The hidden element we're inside, and how many of its name are open.
+    unseen: Option<(String, usize)>,
     pre: usize,
     quote: usize,
     /// The quote depth of the last text, so a blank line before a quote
@@ -67,6 +85,19 @@ impl Text {
             if !start && name == skipped {
                 self.skip = None;
             }
+            return TokenSinkResult::Continue;
+        }
+        if let Some((hidden, open)) = &mut self.unseen {
+            if name == hidden {
+                *open = if start { *open + 1 } else { *open - 1 };
+                if *open == 0 {
+                    self.unseen = None;
+                }
+            }
+            return TokenSinkResult::Continue;
+        }
+        if self.visible_only && start && !["img", "br", "hr", "wbr", "col", "area"].contains(&name) && attr(t, "style").is_some_and(not_displayed) {
+            self.unseen = Some((name.to_string(), 1));
             return TokenSinkResult::Continue;
         }
         if start && SKIPPED.contains(&name) {
@@ -127,7 +158,7 @@ impl Text {
     }
 
     fn chars(&mut self, s: &str) {
-        if self.skip.is_some() {
+        if self.skip.is_some() || self.unseen.is_some() {
             return;
         }
         if self.pre > 0 {

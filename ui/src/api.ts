@@ -26,6 +26,7 @@ import type {
   Moved,
   Occurrence,
   OccurrenceEdit,
+  OriginalMessage,
   OutboxItem,
   PartStat,
   Placement,
@@ -102,7 +103,8 @@ export const api = {
   listDrafts: () => call<Draft[]>('list_drafts'),
   editDraft: (message_id: Id) => call<EditableDraft>('edit_draft', { message_id }),
   send: (draft: Draft) => call<{ op_id: Id }>('send', { draft }),
-  composeReply: (message_id: Id, mode: ReplyMode) => call<Draft>('compose_reply', { message_id, mode }),
+  composeReply: (message_id: Id, mode: ReplyMode) => call<Draft>('compose_reply', { message_id, mode, include_original: true }),
+  getOriginal: (message_id: Id, forward: boolean) => call<OriginalMessage>('get_original', { message_id, forward }),
   suggestAddresses: (prefix: string) => call<Address[]>('suggest_addresses', { prefix }),
   getPerson: (emails: string[]) => call<PersonSummary>('get_person', { emails }),
 

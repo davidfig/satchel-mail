@@ -3,69 +3,23 @@
 import { api } from '../../api';
 import { h, icon } from '../../lib/dom';
 import { type Dropped, dropZone } from '../../lib/drop';
-import { formatAddress, humanSize, parseAddresses } from '../../lib/format';
+import { formatAddress, parseAddresses } from '../../lib/format';
 import { confirmDialog, errorToast, toast } from '../../lib/ui';
 import { store } from '../../state';
-import type { Draft, OutgoingAttachment } from '../../types';
+import type { Draft } from '../../types';
 import { addrField } from './address-field';
-
-const UNDO_SECONDS = 5;
-const MAX_FILE_MB = 25;
+import { composerFiles } from './composer-files';
+import { createEditor, formatMenu, isInPlace } from './editor/index';
+import { originalBlock } from './original';
+import { sendsWaiting, sendWithUndo } from './sending';
 
 /** The open composer. `keep` saves its draft, closes it, and says whether
  *  there was a draft to keep; `save` saves it with any files still being read. */
 let open: { keep: () => boolean; save: () => Promise<boolean> } | null = null;
-/** Sends waiting out their undo window: they live only in memory until then. */
-let waiting = 0;
 
 /** Why the app shouldn't restart now, for updating by itself: a message being written or about to send. */
 export function composing(): string | null {
-  return open ? 'composer open' : waiting ? 'send waiting' : null;
-}
-
-async function fileToAttachment(f: File): Promise<OutgoingAttachment> {
-  const buf = new Uint8Array(await f.arrayBuffer());
-  let bin = '';
-  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-  return { filename: f.name, mime_type: f.type || 'application/octet-stream', data_base64: btoa(bin) };
-}
-
-/** Sends after a short undo window, counting down, with Send now to skip the wait;
- *  `restore` reopens the message for editing on undo or failure. */
-export function sendWithUndo(d: Draft, restore: () => void) {
-  let left = UNDO_SECONDS;
-  let settled = false;
-  const message = () => `Sending in ${left} second${left === 1 ? '' : 's'}…`;
-  waiting++;
-  const settle = () => {
-    if (settled) return false;
-    settled = true;
-    waiting--;
-    clearInterval(tick);
-    clearTimeout(timer);
-    return true;
-  };
-  const send = async () => {
-    if (!settle()) return;
-    try {
-      await api.send(d);
-      toast('Sent', { kind: 'success' });
-    } catch (e) {
-      errorToast(e);
-      restore();
-    }
-  };
-  const shown = toast(message(), {
-    ms: UNDO_SECONDS * 1000,
-    action: [
-      { label: 'Send now', title: 'Send it without waiting', run: () => void send() },
-      { label: 'Undo', title: 'Don’t send; reopen the message', run: () => settle() && restore() },
-    ],
-  });
-  const tick = window.setInterval(() => {
-    if (--left > 0) shown.setMessage(message());
-  }, 1000);
-  const timer = window.setTimeout(() => void send(), UNDO_SECONDS * 1000);
+  return open ? 'composer open' : sendsWaiting() ? 'send waiting' : null;
 }
 
 /** Open a message from Drafts in the composer, to finish and send it. */
@@ -107,10 +61,13 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     cc: initial.cc ?? [],
     bcc: initial.bcc ?? [],
     subject: initial.subject ?? '',
+    // Kept by the editor once it's open, like the pictures in the text.
     body_text: initial.body_text ?? '',
-    body_html: null,
+    body_html: initial.body_html ?? null,
     in_reply_to: initial.in_reply_to ?? null,
     forward_of: initial.forward_of ?? null,
+    include_original: initial.include_original ?? false,
+    leave_out: [...(initial.leave_out ?? [])],
     // Its own list: the caller may keep the draft it passed (the reply box does).
     attachments: [...(initial.attachments ?? [])],
   };
@@ -122,13 +79,13 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   /** The last save failed: autosave waits for a change before trying again. */
   let saveFailed = false;
   let saving: Promise<boolean> | null = null;
-  /** Files still being read, and how many couldn't be. */
-  let reading: Promise<void> | null = null;
-  let unreadable = 0;
   let locked = !!opts.losesFormatting;
   let closed = false;
 
-  const collect = (): Draft => ({ ...draft, to: parseAddresses(to), cc: parseAddresses(cc), bcc: parseAddresses(bcc) });
+  const collect = (): Draft => {
+    const { pictures, ...body } = editor.value();
+    return { ...draft, ...body, attachments: [...draft.attachments, ...pictures], to: parseAddresses(to), cc: parseAddresses(cc), bcc: parseAddresses(bcc) };
+  };
 
   /** Whether everything is saved. What couldn't be stays unsaved, to try again. */
   const save = async (): Promise<boolean> => {
@@ -190,12 +147,12 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     'aria-label': 'Subject',
     on: { input: () => { draft.subject = subject.value; touch(); } },
   });
-  const body = h('textarea.body', {
-    'aria-label': 'Message',
-    spellcheck: true,
-    on: { input: () => { draft.body_text = body.value; touch(); } },
+  const editor = createEditor(draft, {
+    locked,
+    onChange: touch,
+    onFiles: (list) => void files.add({ files: list, folders: [] }, true),
   });
-  body.value = draft.body_text;
+  draft.attachments = draft.attachments.filter((a) => !isInPlace(draft, a));
   const showCc = cc || bcc;
   const ccRow = addrField('Cc', cc, (v) => { cc = v; touch(); });
   const bccRow = addrField('Bcc', bcc, (v) => { bcc = v; touch(); });
@@ -203,83 +160,32 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     ccRow.hidden = true;
     bccRow.hidden = true;
   }
-  const attachList = h('div.attach-list');
-  const renderAttachments = () =>
-    attachList.replaceChildren(
-      ...draft.attachments.map((a) =>
-        h('span.chip', icon('paperclip', 14), `${a.filename} (${humanSize(Math.round((a.data_base64.length * 3) / 4))})`,
-          h('button.icon-btn', { title: `Remove ${a.filename}`, on: { click: () => void removeFile(a) } }, icon('close', 12))),
-      ),
-    );
-  renderAttachments();
-  const removeFile = async (a: OutgoingAttachment) => {
-    if (!(await convert())) return;
-    draft.attachments = draft.attachments.filter((x) => x !== a);
-    touch();
-    renderAttachments();
-  };
-  const addFiles = async ({ files, folders }: Dropped) => {
-    // No await unless it's needed: Close or Send may come right behind.
-    if (locked && (!(await convert()) || closed)) return;
-    const large = files.filter((f) => f.size > MAX_FILE_MB * 1024 * 1024);
-    // One message for all of them: a second toast would replace the first.
-    const refused = [
-      large.length && `${large.map((f) => f.name).join(', ')}: larger than ${MAX_FILE_MB} MB.`,
-      folders.length && `${folders.join(', ')}: folders can’t be attached. Zip ${folders.length > 1 ? 'them' : 'it'} first.`,
-    ].filter(Boolean);
-    if (refused.length) toast(refused.join(' '), { kind: 'error', ms: 7000 });
-    const ok = files.filter((f) => !large.includes(f));
-    if (!ok.length) return;
-    const before = reading;
-    const job = (async () => {
-      await before;
-      const failed: string[] = [];
-      for (const f of ok) {
-        status.textContent = `Attaching ${f.name}…`;
-        try {
-          const a = await fileToAttachment(f);
-          // Read after the wait: removing a file meanwhile replaces the list.
-          draft.attachments.push(a);
-          touch();
-          renderAttachments();
-        } catch (e) {
-          console.warn(e);
-          failed.push(f.name);
-        }
-      }
-      status.textContent = '';
-      unreadable += failed.length;
-      if (failed.length) toast(`Couldn’t read ${failed.join(', ')}, so it isn’t attached.`, { kind: 'error', ms: 7000 });
-    })();
-    reading = job;
-    await job;
-    if (reading === job) reading = null;
-  };
-  /** Waits for files being read; false if one of them couldn't be. */
-  const filesRead = async () => {
-    const before = unreadable;
-    while (reading) await reading;
-    return unreadable === before;
-  };
-  const fileInput = h('input', { type: 'file', multiple: true, hidden: true });
-  fileInput.addEventListener('change', () => {
-    const files = [...(fileInput.files ?? [])];
-    fileInput.value = '';
-    void addFiles({ files, folders: [] });
-  });
   const status = h('span.muted.small');
+  const original = originalBlock(draft, {
+    changed: () => { touch(); files.render(); },
+    loaded: () => files.render(),
+    editAsText: (text) => { editor.append(text); editor.view.focus(); },
+  });
+  const files = composerFiles(draft, {
+    status,
+    changed: touch,
+    unlock: async () => (await convert()) && !closed,
+    carried: original.carried,
+    addPicture: editor.addPicture,
+  });
 
   // Read-only until converted, so there are never edits that can't be saved.
   const formatted = locked
     ? h('div.banner.warn.composer-formatted', { role: 'status' },
-        h('span.grow', 'This draft has formatting or pictures Satchel can’t edit. Converting it keeps only the text and attachments; your next change then replaces the original.'),
-        h('button', { title: 'Edit this draft as plain text', on: { click: () => { unlock(); body.focus(); } } }, 'Convert to plain text'))
+        h('span.grow', 'This draft has formatting or pictures Satchel can’t edit. Converting it keeps only the text and attachments; your next change then replaces the original.',
+          draft.body_text.includes('[This message was too long to show in full.]') && ' It’s also too long, so the end of its text would be lost.'),
+        h('button', { title: 'Edit this draft as plain text', on: { click: () => { unlock(); editor.view.focus(); } } }, 'Convert to plain text'))
     : null;
   const unlock = () => {
     locked = false;
     formatted?.remove();
     fields.inert = false;
-    body.readOnly = false;
+    editor.setLocked(false);
   };
   /** Asks before something that needs a formatted draft converted; true if it can go ahead. */
   const convert = async () => {
@@ -293,13 +199,14 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     if (closed) return;
     closed = true;
     clearInterval(autosave);
+    editor.destroy();
     panel.remove();
     document.removeEventListener('keydown', onKey, true);
     open = null;
   };
   /** Saves what's there, files still being read included. */
   const finish = async () => {
-    if (reading) await filesRead();
+    if (files.reading()) await files.settled();
     return save();
   };
   /** Closes it once it's saved; stays open if it can't be. */
@@ -310,11 +217,11 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
         return;
       }
       // Typing or dropping more while it saved needs another go.
-    } while ((dirty || reading) && !discarded);
+    } while ((dirty || files.reading()) && !discarded);
     close();
   };
   const discard = async () => {
-    if ((locked || reading || draft.attachments.length || draft.body_text.trim() || draft.subject.trim()) && !(await confirmDialog('Discard draft?', 'This draft will be deleted.', 'Discard', true))) return;
+    if ((locked || files.reading() || draft.attachments.length || editor.value().body_text.trim() || draft.subject.trim()) && !(await confirmDialog('Discard draft?', 'This draft will be deleted.', 'Discard', true))) return;
     // A save or file still on its way must not bring it back.
     discarded = true;
     clearInterval(autosave);
@@ -332,7 +239,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
       if (!(await convert())) return;
       // A file dropped just before Send goes with it. If it can't, don't
       // send without it.
-      if (reading && !(await filesRead())) return;
+      if (files.reading() && !(await files.settled())) return;
       if (closed) return;
       const d = collect();
       if (!d.to.length && !d.cc.length && !d.bcc.length) {
@@ -365,6 +272,14 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   };
   document.addEventListener('keydown', onKey, true);
 
+  /** A click in the empty space under a short message goes to its last line. */
+  const belowText = (e: MouseEvent) => {
+    if (e.target !== e.currentTarget) return;
+    e.preventDefault();
+    editor.pointAt(e.clientX, e.clientY);
+    editor.view.focus();
+  };
+
   const fields = h('div.composer-fields',
     h('label.field-row', h('span.field-label', 'From'), h('div.field-input', accountSelect)),
     h('div.field-row-wrap',
@@ -374,7 +289,6 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     bccRow,
     h('label.field-row', h('span.field-label', 'Subject'), h('div.field-input', subject)));
   fields.inert = locked;
-  body.readOnly = locked;
 
   const panel = h(
     'section.composer',
@@ -384,22 +298,30 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
       h('button.icon-btn', { 'aria-label': 'Close (keeps draft)', title: 'Close (keeps draft)', on: { click: () => void leave() } }, icon('close'))),
     formatted,
     fields,
-    body,
-    attachList,
+    h('div.composer-scroll', { on: { mousedown: belowText } }, editor.view.dom, original.el),
+    files.el,
     h('footer.composer-foot',
       h('button.primary', { on: { click: () => void send() }, title: 'Send (⌘↩)' }, icon('send', 16), 'Send'),
-      h('button.icon-btn', { 'aria-label': 'Attach files', title: 'Attach files', on: { click: () => fileInput.click() } }, icon('paperclip')),
-      fileInput,
+      h('button.icon-btn', { 'aria-label': 'Attach files', title: 'Attach files', on: { click: () => files.choose() } }, icon('paperclip')),
+      h('button.icon-btn', { 'aria-label': 'Formatting', title: 'Formatting', on: { click: async (e: MouseEvent) => {
+        const button = e.currentTarget as HTMLElement;
+        if (await convert()) formatMenu(button, editor.view, () => files.choose(true));
+      } } }, icon('format')),
       status,
       h('span.spacer'),
       h('button.icon-btn', { 'aria-label': 'Discard draft', title: 'Discard', on: { click: () => void discard() } }, icon('trash'))),
   );
-  dropZone(panel, 'Drop to attach', (d) => void addFiles(d));
+  // Pictures dropped on the message go where they're dropped.
+  dropZone(panel, 'Drop to add', (d, e) => {
+    const inText = !!(e.target as Element | null)?.closest?.('.composer-scroll');
+    if (inText && !locked) editor.pointAt(e.clientX, e.clientY);
+    void files.add(d, inText);
+  });
   document.body.appendChild(panel);
   open = {
     save: finish,
     keep: () => {
-      const kept = dirty || reading !== null || draft.id !== null;
+      const kept = dirty || files.reading() || draft.id !== null;
       void finish().then((ok) => {
         if (ok) return;
         toast('Couldn’t save your other message to Drafts.', {
@@ -413,12 +335,13 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     },
   };
   requestAnimationFrame(() => {
+    if (closed) return;
     if (!to && !locked) (panel.querySelector('.field-input input') as HTMLInputElement | null)?.focus();
     else {
-      body.focus();
-      body.setSelectionRange(0, 0);
-      body.scrollTop = 0;
+      // Below what's typed, unless quoted text follows it.
+      if (draft.include_original) editor.toEnd();
+      editor.view.focus();
     }
   });
-  if (opts.dropped) void addFiles(opts.dropped);
+  if (opts.dropped) void files.add(opts.dropped, true);
 }

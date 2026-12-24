@@ -30,6 +30,12 @@ pub struct Sanitized {
 /// replaced from `inline` (cid -> data URL). The UI additionally renders the
 /// result in a sandboxed iframe with a CSP, which also covers CSS `url()`.
 pub fn sanitize_html(html: &str, allow_remote: bool, inline: &[(String, String)]) -> Sanitized {
+    sanitize(html, allow_remote, inline, false)
+}
+
+/// [`sanitize_html`]; with `quoting`, for HTML that goes inside a message we
+/// write, so it also can't move out of its place (`position`).
+pub(crate) fn sanitize(html: &str, allow_remote: bool, inline: &[(String, String)], quoting: bool) -> Sanitized {
     let had_remote = Arc::new(AtomicBool::new(false));
     let flag = had_remote.clone();
     let inline: Vec<(String, String)> = inline.to_vec();
@@ -69,6 +75,12 @@ pub fn sanitize_html(html: &str, allow_remote: bool, inline: &[(String, String)]
             }
             return None;
         }
+        if quoting && attribute == "style" {
+            let kept = crate::css::without_position(value);
+            if kept != value {
+                return (allow_remote || !css_may_load(&kept.to_ascii_lowercase())).then_some(Cow::Owned(kept));
+            }
+        }
         if attribute == "style" && css_may_load(&lower) {
             flag.store(true, Ordering::Relaxed);
             if !allow_remote {
@@ -88,16 +100,17 @@ pub fn sanitize_html(html: &str, allow_remote: bool, inline: &[(String, String)]
     let (html, cut) = cap(html, MAX_HTML_BYTES);
     let mut out = b.clean(html).to_string();
     if !allow_remote {
-        // <style> blocks may also pull remote resources.
-        let (cleaned, found) = strip_risky_style_blocks(&out);
-        if found {
+        // <style> blocks may also pull remote resources. Only they are
+        // searched: "url(" in the text is something the sender wrote.
+        out = map_style_blocks(&out, |css| {
+            let lower = css.to_ascii_lowercase();
+            if !css_may_load(&lower) {
+                return Cow::Borrowed(css);
+            }
             had_remote.store(true, Ordering::Relaxed);
-            out = cleaned;
-        }
-        if out.to_ascii_lowercase().contains("url(") {
-            had_remote.store(true, Ordering::Relaxed);
-            out = strip_css_urls(&out);
-        }
+            // Emptied when its CSS is hard to strip.
+            if css_hard_to_strip(&lower) { Cow::Borrowed("") } else { Cow::Owned(strip_css_urls(css)) }
+        });
     }
     if cut {
         out.push_str("<p><em>[This message was too long to show in full.]</em></p>");
@@ -116,26 +129,38 @@ fn css_hard_to_strip(lower: &str) -> bool {
     lower.contains('\\') || lower.contains("image-set(") || lower.contains("@import")
 }
 
-/// Empty every `<style>` block in sanitized output whose CSS is hard to strip
-/// (see `css_hard_to_strip`). Returns the new HTML and whether any was found.
-pub(crate) fn strip_risky_style_blocks(s: &str) -> (String, bool) {
+/// Sanitized output with the CSS in every `<style>` block replaced by what
+/// `f` makes of it. Reads tags whole, so "<style>" in an attribute isn't one.
+pub(crate) fn map_style_blocks<'a>(s: &'a str, mut f: impl FnMut(&'a str) -> Cow<'a, str>) -> String {
     let lower = s.to_ascii_lowercase();
     let mut out = String::with_capacity(s.len());
-    let mut found = false;
-    let mut pos = 0;
-    while let Some(open) = lower[pos..].find("<style").map(|i| pos + i) {
-        let Some(body) = lower[open..].find('>').map(|i| open + i + 1) else { break };
-        let close = lower[body..].find("</style").map(|i| body + i).unwrap_or(s.len());
-        out.push_str(&s[pos..body]);
-        if css_hard_to_strip(&lower[body..close]) {
-            found = true;
-        } else {
-            out.push_str(&s[body..close]);
+    let (mut copied, mut pos) = (0, 0);
+    while let Some(open) = s[pos..].find('<').map(|i| pos + i) {
+        let mut quote = None;
+        let end = s[open..].bytes().position(|b| match (quote, b) {
+            (None, b'"' | b'\'') => {
+                quote = Some(b);
+                false
+            }
+            (Some(q), _) if q == b => {
+                quote = None;
+                false
+            }
+            (None, b'>') => true,
+            _ => false,
+        });
+        let Some(body) = end.map(|i| open + i + 1) else { break };
+        pos = body;
+        if !lower[open..].starts_with("<style") || !matches!(s.as_bytes().get(open + 6), Some(b'>' | b' ')) {
+            continue;
         }
-        pos = close;
+        let close = lower[body..].find("</style").map(|i| body + i).unwrap_or(s.len());
+        out.push_str(&s[copied..body]);
+        out.push_str(&f(&s[body..close]));
+        (copied, pos) = (close, close);
     }
-    out.push_str(&s[pos..]);
-    (out, found)
+    out.push_str(&s[copied..]);
+    out
 }
 
 pub(crate) fn strip_css_urls(s: &str) -> String {

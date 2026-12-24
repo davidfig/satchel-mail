@@ -74,7 +74,7 @@ async fn forwarding_stays_within_the_agents_scope() {
     let err = propose(&engine, &no_att, ProposalAction::Draft { draft: fwd_draft(&account, &contract) }, vec![]).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::Forbidden);
     let added = Draft {
-        attachments: vec![OutgoingAttachment { filename: "a.txt".into(), mime_type: "text/plain".into(), data_base64: "aGk=".into() }],
+        attachments: vec![OutgoingAttachment { filename: "a.txt".into(), mime_type: "text/plain".into(), data_base64: "aGk=".into(), content_id: None }],
         forward_of: None,
         ..fwd_draft(&account, &contract)
     };

@@ -8,14 +8,14 @@ use serde_json::json;
 
 use crate::engine::{Engine, Mode};
 use crate::error::{forbidden, invalid, not_found};
+use crate::mail::original::quoted_text;
 use crate::mail::send_as;
 use crate::store::new_id;
 
 impl Engine {
-    pub(crate) async fn compose_reply(&self, message_id: &str, mode: ReplyMode) -> Result<Draft> {
+    pub(crate) async fn compose_reply(&self, message_id: &str, mode: ReplyMode, include_original: bool) -> Result<Draft> {
         let m = self.store.message_row(message_id)?.ok_or_else(|| not_found("message"))?;
         let acc = self.store.get_account(&m.summary.account_id)?.ok_or_else(|| not_found("account"))?;
-        let detail = self.message_detail(message_id, false).await?;
         let mine = send_as::own_addresses(&acc);
         let not_me = |a: &Address| !mine.contains(&a.email.to_lowercase());
         let from_me = m.summary.from.as_ref().is_some_and(|f| !not_me(f));
@@ -42,7 +42,6 @@ impl Engine {
             ReplyMode::Reply => {
                 d.to = primary;
                 d.subject = satchel_mime::reply_subject(&m.summary.subject);
-                d.body_text = satchel_mime::quote_for_reply(&detail.text_body, m.summary.from.as_ref(), Some(m.summary.date));
                 d.in_reply_to = Some(message_id.to_string());
             }
             ReplyMode::ReplyAll => {
@@ -55,26 +54,21 @@ impl Engine {
                 d.cc = m.cc.iter().filter(|a| not_me(a) && !to.iter().any(|x| x.email.eq_ignore_ascii_case(&a.email))).cloned().collect();
                 d.to = to;
                 d.subject = satchel_mime::reply_subject(&m.summary.subject);
-                d.body_text = satchel_mime::quote_for_reply(&detail.text_body, m.summary.from.as_ref(), Some(m.summary.date));
                 d.in_reply_to = Some(message_id.to_string());
             }
             ReplyMode::Forward => {
                 d.subject = satchel_mime::forward_subject(&m.summary.subject);
-                let parsed = satchel_mime::Parsed {
-                    subject: m.summary.subject.clone(),
-                    from: m.summary.from.clone(),
-                    to: m.summary.to.clone(),
-                    date: Some(m.summary.date),
-                    text: detail.text_body.clone(),
-                    ..Default::default()
-                };
-                d.body_text = satchel_mime::forward_body(&parsed);
                 d.forward_of = Some(message_id.to_string());
                 // Sending reads the attachments from the stored copy; get them now.
                 if let Err(e) = self.full_raw_for(message_id).await {
                     tracing::debug!("attachments for forward: {e:#}");
                 }
             }
+        }
+        d.include_original = include_original;
+        if !include_original {
+            let detail = self.message_detail(message_id, false).await?;
+            d.body_text = quoted_text(&detail, mode == ReplyMode::Forward);
         }
         Ok(d)
     }
@@ -102,12 +96,16 @@ impl Engine {
             return Ok(EditableDraft { draft: d, loses_formatting: false });
         }
         let p = satchel_mime::parse(&raw).unwrap_or_default();
-        let plain = satchel_mime::plain_draft(&raw);
+        let plain = satchel_mime::editable_draft(&raw);
         let mut attachments = vec![];
+        let encode = |data: &[u8]| base64::engine::general_purpose::STANDARD.encode(data);
         for id in &plain.attachments {
             if let Some((filename, mime_type, data)) = satchel_mime::attachment_bytes(&raw, id) {
-                attachments.push(OutgoingAttachment { filename, mime_type, data_base64: base64::engine::general_purpose::STANDARD.encode(data) });
+                attachments.push(OutgoingAttachment { filename, mime_type, data_base64: encode(&data), content_id: None });
             }
+        }
+        for p in plain.pictures {
+            attachments.push(OutgoingAttachment { data_base64: encode(&p.data), filename: p.filename, mime_type: p.mime_type, content_id: Some(p.content_id) });
         }
         let in_reply_to = match &p.in_reply_to {
             Some(h) => self.store.message_id_by_header(&account, h)?,
@@ -127,10 +125,10 @@ impl Engine {
             bcc: p.bcc,
             subject: p.subject,
             body_text: plain.text,
-            body_html: None,
+            body_html: plain.html,
             in_reply_to,
-            forward_of: None,
             attachments,
+            ..Default::default()
         };
         let id = self.store.save_draft(&draft)?;
         // Saving or sending it replaces this server copy rather than adding one.
@@ -145,21 +143,6 @@ impl Engine {
         if let Some(rid) = self.store.cursor(&d.account_id, &format!("draft:{id}"))? {
             self.enqueue(&d.account_id, "delete_draft", json!({ "remote_id": rid }), "user")?;
             self.store.delete_cursor(&d.account_id, &format!("draft:{id}"))?;
-        }
-        Ok(())
-    }
-
-    /// Download what a forward carries, if the stored copy lacks it.
-    pub(crate) async fn fetch_forwarded(&self, d: &Draft) -> Result<()> {
-        let Some(id) = &d.forward_of else { return Ok(()) };
-        // The first download may leave the attachments out; the second doesn't.
-        for _ in 0..2 {
-            let Some(m) = self.store.message_row(id)?.filter(|m| m.summary.account_id == d.account_id) else { return Ok(()) };
-            let stored = m.blob_hash.as_ref().is_some_and(|h| self.blobs.get(h).ok().flatten().is_some());
-            if stored && !(m.partial && m.attachments.iter().any(|a| a.forwarded())) {
-                break;
-            }
-            self.full_raw_for(id).await.map_err(|e| crate::error::err(ErrorCode::Network, format!("couldn't download the message being forwarded, so its attachments can't be included: {e:#}")))?;
         }
         Ok(())
     }

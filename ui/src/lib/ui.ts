@@ -302,6 +302,7 @@ export function bind(key: string, desc: string, fn: Handler, scope = 'global', w
 export function keyLabel(key: string): string {
   const mac = navigator.platform.includes('Mac');
   return key
+    .replace(/mod\+shift\+(.)$/, (_, c: string) => (mac ? '⇧⌘' : 'Ctrl+Shift+') + c.toUpperCase())
     .replace(/mod\+(.)$/, (_, c: string) => (mac ? '⌘' : 'Ctrl+') + c.toUpperCase())
     .replace(/shift\+(.)$/, (_, c: string) => `Shift+${c.toUpperCase()}`);
 }
