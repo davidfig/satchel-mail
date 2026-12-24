@@ -205,7 +205,11 @@ async fn dispatch(st: &AppState, caller: &Caller, body: &[u8]) -> Response {
     axum::Json(resp).into_response()
 }
 
-async fn rpc(State(st): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Response {
+/// The most a UI call may carry. A draft's attachments ride in it as base64,
+/// so this is well past what mail servers accept.
+const MAX_RPC_BYTES: usize = 100 * 1024 * 1024;
+
+async fn rpc(State(st): State<AppState>, headers: HeaderMap, body: Body) -> Response {
     if !user_authorized(&st, &headers) {
         return (StatusCode::UNAUTHORIZED, "not signed in: open the link `satchel serve` printed").into_response();
     }
@@ -213,6 +217,10 @@ async fn rpc(State(st): State<AppState>, headers: HeaderMap, body: axum::body::B
     if !headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("application/json")) {
         return (StatusCode::UNSUPPORTED_MEDIA_TYPE, "expected application/json").into_response();
     }
+    // Read only once the caller is known, so nobody else can fill our memory.
+    let Ok(body) = axum::body::to_bytes(body, MAX_RPC_BYTES).await else {
+        return (StatusCode::PAYLOAD_TOO_LARGE, "too large: attachments can add up to about 70 MB").into_response();
+    };
     dispatch(&st, &Caller::User, &body).await
 }
 

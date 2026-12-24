@@ -91,7 +91,7 @@ impl Engine {
         Ok(id)
     }
 
-    pub(crate) async fn edit_draft(&self, message_id: &str) -> Result<Draft> {
+    pub(crate) async fn edit_draft(&self, message_id: &str) -> Result<EditableDraft> {
         let m = self.store.message_row(message_id)?.ok_or_else(|| not_found("message"))?;
         let account = m.summary.account_id.clone();
         let raw = self.full_raw_for(message_id).await?.ok_or_else(|| not_found("message body"))?;
@@ -99,12 +99,13 @@ impl Engine {
         if let Some(id) = header_value(&raw, "X-Satchel-Draft-Id")
             && let Some((d, _)) = self.store.get_draft(&id)?
         {
-            return Ok(d);
+            return Ok(EditableDraft { draft: d, loses_formatting: false });
         }
         let p = satchel_mime::parse(&raw).unwrap_or_default();
+        let plain = satchel_mime::plain_draft(&raw);
         let mut attachments = vec![];
-        for a in p.attachments.iter().filter(|a| !a.inline) {
-            if let Some((filename, mime_type, data)) = satchel_mime::attachment_bytes(&raw, &a.id) {
+        for id in &plain.attachments {
+            if let Some((filename, mime_type, data)) = satchel_mime::attachment_bytes(&raw, id) {
                 attachments.push(OutgoingAttachment { filename, mime_type, data_base64: base64::engine::general_purpose::STANDARD.encode(data) });
             }
         }
@@ -125,7 +126,7 @@ impl Engine {
             cc: p.cc,
             bcc: p.bcc,
             subject: p.subject,
-            body_text: p.text,
+            body_text: plain.text,
             body_html: None,
             in_reply_to,
             forward_of: None,
@@ -134,7 +135,8 @@ impl Engine {
         let id = self.store.save_draft(&draft)?;
         // Saving or sending it replaces this server copy rather than adding one.
         self.store.set_cursor(&account, &format!("draft:{id}"), &m.remote_id)?;
-        Ok(self.store.get_draft(&id)?.map(|(d, _)| d).unwrap_or(draft))
+        let draft = self.store.get_draft(&id)?.map(|(d, _)| d).unwrap_or(draft);
+        Ok(EditableDraft { draft, loses_formatting: plain.loses_formatting })
     }
 
     pub(crate) fn delete_draft(&self, id: &str) -> Result<()> {

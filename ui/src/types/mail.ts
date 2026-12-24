@@ -197,6 +197,12 @@ export interface Draft {
   attachments: OutgoingAttachment[];
 }
 
+/** A message from Drafts, opened to finish it. */
+export interface EditableDraft extends Draft {
+  /** It has formatting or pictures in its text that saving would lose (0091). */
+  loses_formatting: boolean;
+}
+
 export type ReplyMode = 'reply' | 'reply_all' | 'forward';
 
 /** What a smart folder's sidebar badge counts. */

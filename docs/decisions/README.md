@@ -94,3 +94,5 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0087 | [Change or delete one occurrence of a repeating event](0087-change-one-occurrence-of-a-repeating-event.md) | Accepted |
 | 0088 | [Undo for delete, archive and move](0088-undo-moves.md) | Accepted |
 | 0089 | [Agents see what a forward forwards](0089-forwards-keep-what-they-forward.md) | Accepted |
+| 0090 | [Files dropped on a draft are attached](0090-drop-files-on-a-draft.md) | Accepted |
+| 0091 | [Ask before flattening a formatted draft](0091-ask-before-flattening-a-formatted-draft.md) | Accepted |

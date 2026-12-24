@@ -8,6 +8,7 @@ import { transport } from '../../transport';
 import type { DeceptiveLink, MessageDetail, MessageWarning, PartStat } from '../../types';
 import { findDeceptiveLink, followTarget, isAttribution, linkScheme, routeLinks, trimUrl } from '../../lib/thread';
 import { unwrap } from '../../lib/unwrap';
+import { installDrops } from '../../lib/drop';
 import { editDraft, openComposer } from './composer';
 
 /** Warnings that only matter when answering: a different Reply-To, and an
@@ -238,6 +239,7 @@ export function htmlFrame(html: string, cautious: boolean, allowRemote: boolean,
       // On the web the link was routed through `#follow`; check what it carries.
       followLink(followTarget(a.href, location.origin)?.url ?? a.href, cautious, links);
     };
+    installDrops(d);
     d.addEventListener('click', onLink);
     // Middle-click opens a tab without a `click`; it gets the same check.
     d.addEventListener('auxclick', (e) => {

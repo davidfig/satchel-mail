@@ -77,3 +77,21 @@ async fn a_half_typed_address_stays_out_of_the_servers_draft() {
     assert_eq!(local.to.len(), half.len() + 1);
     assert_eq!(local.cc[0].email, "da");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_with_formatting_says_opening_it_loses_some() {
+    let (engine, fake, account, _dir) = setup().await;
+    let raw = |id: &str, html: &str| {
+        format!("From: me@x.test\r\nTo: bob@x.test\r\nSubject: {id}\r\nMessage-ID: <{id}@x.test>\r\nDate: Mon, 21 Dec 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nSee you at five\r\n--b\r\nContent-Type: text/html\r\n\r\n{html}\r\n--b--\r\n").into_bytes()
+    };
+    deliver(&fake, "plain", raw("plain", "<div dir=\"ltr\">See you at five</div>"), "INBOX");
+    deliver(&fake, "bold", raw("bold", "<div dir=\"ltr\">See you at <b>five</b></div>"), "INBOX");
+    engine.handle(&Caller::User, Command::SyncNow { account_id: Some(account.clone()) }).await.unwrap();
+    wait_for(|| engine.store().message_id_by_remote(&account, "bold").unwrap().is_some()).await;
+    for (rid, loses) in [("plain", false), ("bold", true)] {
+        let message_id = engine.store().message_id_by_remote(&account, rid).unwrap().unwrap();
+        let d: EditableDraft = serde_json::from_value(engine.handle(&Caller::User, Command::EditDraft { message_id }).await.unwrap()).unwrap();
+        assert_eq!(d.loses_formatting, loses, "{rid}");
+        assert_eq!(d.draft.body_text.trim(), "See you at five");
+    }
+}

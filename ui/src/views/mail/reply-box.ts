@@ -2,6 +2,7 @@
 
 import { api } from '../../api';
 import { h, icon } from '../../lib/dom';
+import { type Dropped, dropZone } from '../../lib/drop';
 import { displayName, shortName } from '../../lib/format';
 import { errorToast, toast } from '../../lib/ui';
 import type { Draft, Proposal, ReplyMode, Thread } from '../../types';
@@ -35,6 +36,8 @@ export class ReplyBox {
   private mode: ReplyMode = 'reply_all';
   private target: string;
   private mine: Mine;
+  /** The reply it starts from, or is switching to, has loaded (or failed to). */
+  private ready: Promise<void> = Promise.resolve();
 
   constructor(private thread: Thread) {
     const msgs = thread.messages;
@@ -57,7 +60,7 @@ export class ReplyBox {
     });
     this.to.addEventListener('click', () => {
       if (this.proposal) return;
-      void this.load(this.mode === 'reply_all' ? 'reply' : 'reply_all');
+      this.ready = this.load(this.mode === 'reply_all' ? 'reply' : 'reply_all');
     });
     this.root.append(
       h('button.reply-reopen', { title: 'Reply (r)', on: { click: () => this.focus() } }, icon('reply', 14), 'Reply'),
@@ -67,18 +70,20 @@ export class ReplyBox {
       warnings(msgs.find((m) => m.id === this.target)!, true) ?? '',
       this.input,
       h('div.reply-foot',
-        h('button.icon-btn', { title: 'Open in full composer', 'aria-label': 'Open in full composer', on: { click: () => this.expand() } }, icon('compose', 16)),
+        h('button.icon-btn', { title: 'Open in full composer', 'aria-label': 'Open in full composer', on: { click: () => void this.expand() } }, icon('compose', 16)),
         h('span.spacer'),
         h('button.discard', { hidden: true, title: 'Throw away this reply draft', on: { click: () => void this.discard() } }, 'Discard'),
         h('button.primary', { title: 'Send (⌘↩)', on: { click: () => void this.send() } }, 'Send')),
     );
     // List and no-reply mail rarely gets a reply, so start it as the "Reply" button unless something's already typed.
     if (isBulk(thread, this.mine) && !this.input.value) this.root.classList.add('dismissed');
-    void this.init();
+    this.ready = this.init();
+    // It has no room for attachments, so a dropped file moves the reply to the composer.
+    dropZone(this.root, 'Drop to attach', (d) => void this.expand(d));
   }
 
   focus(mode?: ReplyMode) {
-    if (mode && mode !== this.mode && !this.proposal) void this.load(mode);
+    if (mode && mode !== this.mode && !this.proposal) this.ready = this.load(mode);
     this.root.classList.remove('dismissed');
     this.grow();
     this.input.focus();
@@ -162,16 +167,9 @@ export class ReplyBox {
       return;
     }
     try {
-      if (this.proposal) {
-        const r = await api.approveProposal(this.proposal.id, { type: 'draft', draft: d });
-        d.id = r.draft_id ?? null;
-        this.proposal = null;
-        this.root.classList.remove('proposed');
-        this.note.textContent = '';
-        this.root.querySelector<HTMLElement>('.discard')!.hidden = true;
-      }
+      await this.approve(d);
       this.clear();
-      sendWithUndo(d, () => openComposer(d));
+      sendWithUndo(d, () => openComposer(d, { unsaved: true }));
     } catch (e) {
       errorToast(e);
     }
@@ -192,10 +190,32 @@ export class ReplyBox {
     }
   }
 
-  private expand() {
+  /** Moves the reply to the full composer, with files dropped here. */
+  private async expand(dropped?: Dropped) {
+    await this.ready;
+    // Loading failed before: try again, which says why if it fails again.
+    if (!this.base) await this.load(this.mode);
     const d = this.draft();
     if (!d) return;
+    const typed = this.input.value.trim() !== '';
+    try {
+      await this.approve(d);
+    } catch (e) {
+      errorToast(e);
+      return;
+    }
     this.clear();
-    openComposer(d);
+    openComposer(d, { dropped, unsaved: typed && !d.id });
+  }
+
+  /** Settles an agent's draft shown here as approved, so it can't also be sent from Review. */
+  private async approve(d: Draft) {
+    if (!this.proposal) return;
+    const r = await api.approveProposal(this.proposal.id, { type: 'draft', draft: d });
+    d.id = r.draft_id ?? null;
+    this.proposal = null;
+    this.root.classList.remove('proposed');
+    this.note.textContent = '';
+    this.root.querySelector<HTMLElement>('.discard')!.hidden = true;
   }
 }

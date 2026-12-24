@@ -13,6 +13,7 @@ use satchel_api::{Address, Attachment, Unsubscribe};
 mod agent_text;
 mod auth;
 mod build;
+mod formatting;
 mod forward;
 mod html;
 mod html_text;
@@ -27,6 +28,7 @@ mod trackers;
 
 pub use agent_text::{agent_body, agent_source, agent_text, clean_link};
 pub use build::*;
+pub use formatting::{PlainDraft, has_formatting, plain_draft};
 pub use forward::{FORWARD_LABEL, is_forward_subject, strip_history};
 pub use html::*;
 pub use html_text::html_to_text;

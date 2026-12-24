@@ -352,6 +352,17 @@ pub struct Draft {
     pub attachments: Vec<OutgoingAttachment>,
 }
 
+/// A message from Drafts, opened to finish it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditableDraft {
+    #[serde(flatten)]
+    pub draft: Draft,
+    /// The message has formatting or pictures in its text that `draft`
+    /// leaves out, so saving it would lose them (0091).
+    #[serde(default)]
+    pub loses_formatting: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OutgoingAttachment {
     pub filename: String,

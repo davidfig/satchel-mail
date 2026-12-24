@@ -2,6 +2,7 @@ import './styles/index.css';
 
 import { transport } from './transport';
 import { h } from './lib/dom';
+import { installDrops } from './lib/drop';
 import { installTooltips } from './lib/tooltip';
 import { installShortcuts } from './lib/ui';
 import { store } from './state';
@@ -16,6 +17,7 @@ import { followTarget, linkScheme } from './lib/thread';
 async function boot(): Promise<boolean> {
   installShortcuts();
   installTooltips();
+  installDrops();
   catchHostLinks();
   if (transport.kind === 'tauri' && /Mac/.test(navigator.platform)) {
     // Overlay title bar: leave room for the window controls and make the strip draggable.

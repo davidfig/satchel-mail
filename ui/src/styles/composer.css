@@ -19,3 +19,9 @@
 .attach-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px; }
 .attach-list:not(:empty) { padding: 8px 16px; border-top: 1px solid var(--line); }
 .composer-foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.composer-formatted { margin: 10px 12px; }
+.composer-formatted .grow { flex: 1; min-width: 240px; }
+/* A place files can be dropped (lib/drop.ts), while they're over it. */
+.drop-over::after { content: attr(data-drop); position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: inherit; background: color-mix(in srgb, color-mix(in srgb, var(--panel) 88%, var(--accent)) 86%, transparent); color: var(--text); font-size: 15px; font-weight: 600; pointer-events: none; }
+/* Frames would take the drag, and drop, for themselves. */
+.file-drag iframe { pointer-events: none; }
