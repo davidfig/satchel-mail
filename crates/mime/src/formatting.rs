@@ -7,9 +7,8 @@ use std::cell::{Cell, RefCell};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::states::RawKind;
 use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSinkResult, Tokenizer, TokenizerOpts};
-use mail_parser::MessageParser;
 
-use crate::{html_to_text, parse};
+use crate::parse;
 
 /// A message as a plain text draft: see [`plain_draft`].
 #[derive(Debug, Default)]
@@ -21,23 +20,16 @@ pub struct PlainDraft {
     pub loses_formatting: bool,
 }
 
-/// What a plain text draft can keep of a message. All its text, which mail
-/// apps split around files placed in the middle, and every file but the
-/// pictures its HTML shows.
+/// What a plain text draft can keep of a message: all its text, and every
+/// file but the pictures its HTML shows.
 pub fn plain_draft(raw: &[u8]) -> PlainDraft {
-    let (Some(p), Some(msg)) = (parse(raw), MessageParser::default().parse(raw)) else { return PlainDraft::default() };
-    let html: Vec<&str> = msg.html_bodies().filter(|b| b.is_text_html()).filter_map(|b| b.text_contents()).collect();
-    let texts: Vec<String> = msg
-        .text_bodies()
-        .filter(|b| b.is_text())
-        .filter_map(|b| b.text_contents().map(|t| if b.is_text_html() { html_to_text(t) } else { t.to_string() }))
-        .filter(|t| !t.trim().is_empty())
-        .collect();
-    let shown = |cid: &Option<String>| cid.as_ref().is_some_and(|c| !c.is_empty() && html.iter().any(|h| h.contains(c.as_str())));
+    let Some(p) = parse(raw) else { return PlainDraft::default() };
+    let html = p.html.as_deref().unwrap_or_default();
+    let shown = |cid: &Option<String>| cid.as_ref().is_some_and(|c| !c.is_empty() && html.contains(c.as_str()));
     PlainDraft {
-        loses_formatting: html.iter().any(|h| has_formatting(h)) || p.attachments.iter().any(|a| a.inline && (shown(&a.content_id) || a.mime_type.starts_with("image/"))),
+        loses_formatting: has_formatting(html) || p.attachments.iter().any(|a| a.inline && (shown(&a.content_id) || a.mime_type.starts_with("image/"))),
         attachments: p.attachments.iter().filter(|a| !(a.inline && shown(&a.content_id))).map(|a| a.id.clone()).collect(),
-        text: if texts.len() > 1 { texts.iter().map(|t| t.trim_end()).collect::<Vec<_>>().join("\n\n") } else { p.text },
+        text: p.text,
     }
 }
 

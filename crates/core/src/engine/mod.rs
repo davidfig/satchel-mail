@@ -5,6 +5,7 @@ mod account_loop;
 mod ai_attachments;
 mod bodies;
 mod compress;
+mod split_bodies;
 mod workers;
 
 use std::collections::HashMap;
@@ -247,6 +248,7 @@ impl Engine {
         w.push(tokio::spawn(Self::alerts_worker(Arc::downgrade(self))));
         w.push(tokio::spawn(Self::snippet_repair_worker(Arc::downgrade(self))));
         w.push(tokio::spawn(Self::compress_worker(Arc::downgrade(self))));
+        w.push(tokio::spawn(Self::split_bodies_worker(Arc::downgrade(self))));
         w.push(tokio::spawn(Self::ai_attachment_worker(Arc::downgrade(self))));
         w.push(tokio::spawn(Self::sync_worker(Arc::downgrade(self))));
     }

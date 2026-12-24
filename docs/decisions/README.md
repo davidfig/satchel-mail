@@ -96,3 +96,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0089 | [Agents see what a forward forwards](0089-forwards-keep-what-they-forward.md) | Accepted |
 | 0090 | [Files dropped on a draft are attached](0090-drop-files-on-a-draft.md) | Accepted |
 | 0091 | [Ask before flattening a formatted draft](0091-ask-before-flattening-a-formatted-draft.md) | Accepted |
+| 0092 | [A message's text comes from all its parts](0092-text-from-every-part.md) | Accepted |

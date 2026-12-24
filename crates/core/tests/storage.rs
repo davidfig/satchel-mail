@@ -62,6 +62,69 @@ async fn old_snippets_are_rebuilt_without_html_entities_or_tags() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn mail_split_around_a_file_is_corrected() {
+    let (engine, fake, account, _dir) = setup().await;
+    let raw = "From: Bob <bob@x.test>\r\nTo: me@x.test\r\nSubject: Plans\r\nMessage-ID: <split@x.test>\r\nDate: Tue, 20 Oct 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nBefore\r\n--b\r\nContent-Type: application/pdf; name=\"a.pdf\"\r\n\r\nPDF\r\n--b\r\nContent-Type: text/plain\r\n\r\nzebra afterwards\r\n--b--\r\n";
+    deliver(&fake, "split", raw.as_bytes().to_vec(), "INBOX");
+    let photo = raw.replace("split@", "photo@").replace("Content-Type: text/plain\r\n\r\nBefore", "Content-Type: image/png\r\n\r\nPNG");
+    deliver(&fake, "photo", photo.into_bytes(), "INBOX");
+    deliver(&fake, "whole", dated("whole", "Whole", 1, "One part"), "INBOX");
+    sync(&engine, &account, "split").await;
+    sync(&engine, &account, "photo").await;
+    sync(&engine, &account, "whole").await;
+    let id = engine.store().message_id_by_remote(&account, "split").unwrap().unwrap();
+    let row = || engine.store().message_row(&id).unwrap().unwrap();
+    wait_for(|| row().blob_hash.is_some()).await;
+    assert_eq!(row().summary.snippet, "Before zebra afterwards");
+    let detail: MessageDetail = serde_json::from_value(engine.handle(&Caller::User, Command::GetMessage { message_id: id.clone() }).await.unwrap()).unwrap();
+    assert!(detail.text_body.contains("zebra afterwards"));
+
+    // As an older version left it: the preview and search index stop at the file.
+    while engine.index_batch(50).unwrap() > 0 {}
+    let doc = |body: &str| satchel_core::store::SearchDoc {
+        id: id.clone(),
+        subject: "Plans".into(),
+        participants: String::new(),
+        body: body.into(),
+        attachments: String::new(),
+        blob_hash: row().blob_hash,
+    };
+    engine.store().index_messages(&[doc("Before")]).unwrap();
+    engine.store().set_snippet(&id, "Before").unwrap();
+    let found = async || {
+        let q = serde_json::json!({"cmd": "list_threads", "args": {"query": {"search": "zebra"}}});
+        let v = engine.handle(&Caller::User, serde_json::from_value(q).unwrap()).await.unwrap();
+        v.to_string().contains("Plans")
+    };
+    let photo = engine.store().message_id_by_remote(&account, "photo").unwrap().unwrap();
+    engine.store().set_snippet(&photo, "").unwrap();
+    let mut d = doc("");
+    d.id = photo.clone();
+    engine.store().index_messages(&[d]).unwrap();
+    assert!(!found().await);
+    let whole = engine.store().message_id_by_remote(&account, "whole").unwrap().unwrap();
+    assert_eq!(engine.store().message_row(&whole).unwrap().unwrap().summary.snippet, "One part");
+
+    engine.store().set_setting("split_bodies", &"").unwrap();
+    let mut fixed = 0;
+    while let Some(n) = engine.reread_split_bodies(1).unwrap() {
+        fixed += n;
+    }
+    assert_eq!(fixed, 2, "not the message in one part");
+    assert_eq!(row().summary.snippet, "Before zebra afterwards");
+    assert_eq!(engine.store().message_row(&photo).unwrap().unwrap().summary.snippet, "zebra afterwards");
+    while engine.index_batch(50).unwrap() > 0 {}
+    assert!(found().await);
+    assert_eq!(engine.reread_split_bodies(1).unwrap(), None, "done once");
+
+    // An out-of-date preview is reason enough.
+    engine.store().set_snippet(&whole, "Old reading").unwrap();
+    engine.store().set_setting("split_bodies", &"").unwrap();
+    while engine.reread_split_bodies(50).unwrap().is_some() {}
+    assert_eq!(engine.store().message_row(&whole).unwrap().unwrap().summary.snippet, "One part");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn storage_limit_keeps_the_newest_mail() {
     let (engine, fake, account, _dir) = setup().await;
     let mut s = engine.settings();

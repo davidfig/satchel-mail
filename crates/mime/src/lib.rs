@@ -12,6 +12,7 @@ use mail_parser::{MessageParser, MimeHeaders};
 use satchel_api::{Address, Attachment, Unsubscribe};
 mod agent_text;
 mod auth;
+mod bodies;
 mod build;
 mod formatting;
 mod forward;

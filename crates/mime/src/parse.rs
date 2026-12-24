@@ -2,6 +2,7 @@
 //! Parsing incoming mail into Satchel's model, and pulling out attachments.
 
 use super::*;
+use crate::bodies::Bodies;
 
 /// A parsed message, independent of any provider.
 #[derive(Debug, Clone, Default)]
@@ -19,6 +20,9 @@ pub struct Parsed {
     pub text: String,
     pub html: Option<String>,
     pub attachments: Vec<Attachment>,
+    /// `text` or `html` takes in more than the first part listed for it,
+    /// all that older versions read (0092).
+    pub past_first: bool,
     /// Raw text/calendar parts (iMIP invitations).
     pub calendar_parts: Vec<String>,
     pub snippet: String,
@@ -67,27 +71,9 @@ pub(crate) fn header_ids(v: &mail_parser::HeaderValue<'_>) -> Vec<String> {
 
 pub fn parse(raw: &[u8]) -> Option<Parsed> {
     let msg = MessageParser::default().parse(raw)?;
-    let text = msg
-        .body_text(0)
-        .map(|t| t.into_owned())
-        .unwrap_or_default();
-    let html = msg.body_html(0).map(|h| h.into_owned());
-    // mail-parser synthesizes an HTML body from text and vice versa; only keep
-    // HTML when the message actually has an HTML part, and convert it
-    // ourselves when there is no text part (the synthesized text drops
-    // paragraph breaks and link targets).
-    let has_real_html = msg.html_bodies().any(|p| p.is_text_html());
-    let has_real_text = msg.text_bodies().any(|p| p.is_text() && !p.is_text_html());
-    let html = if has_real_html { html } else { None };
-    let text = if !has_real_text || text.trim().is_empty() {
-        html.as_deref().map(html_to_text).unwrap_or_default()
-    } else if looks_like_html(&text) {
-        // HTML sent as the plain-text part: read the real HTML part if there
-        // is one, or else this one as HTML.
-        html_to_text(html.as_deref().unwrap_or(&text))
-    } else {
-        text
-    };
+    let bodies = Bodies::of(&msg);
+    let html = bodies.html();
+    let text = bodies.text(html.as_deref());
 
     let mut attachments = Vec::new();
     let mut calendar_parts = Vec::new();
@@ -169,6 +155,7 @@ pub fn parse(raw: &[u8]) -> Option<Parsed> {
         references: header_ids(msg.references()).into_iter().filter(|i| is_valid_message_id(i)).collect(),
         text,
         html,
+        past_first: bodies.past_first(),
         attachments,
         calendar_parts,
         snippet,
