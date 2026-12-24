@@ -11,6 +11,12 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.33 (2026-12-24)
+
+- Emails now show all of their text. When a sender put a file in the middle of a message, as Apple Mail can, Satchel showed only the text before it. When a mail server added a warning banner at the top, it could hide the whole message.
+- Mail you already have is corrected too. After updating, Satchel goes through it once in the background and fixes the previews, search and the AI folder, without downloading anything again.
+- Mailing-list footers and server banners that were hidden before now show.
+
 ## 0.1.32 (2026-12-24)
 
 - Drag files onto a message you're writing to attach them. Dropping them on the reply box under a conversation works too: your reply opens in the full composer with the files attached. Folders can't be attached, so zip them first.
