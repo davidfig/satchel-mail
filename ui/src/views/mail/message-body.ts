@@ -105,17 +105,52 @@ export async function confirmLink(url: string, cautious: boolean, always = false
   return confirmDialog('Open this link?', h('div', h('p', why), h('p.link-address', url)), 'Open link');
 }
 
+/** A link in a message's text. `title` shows where it goes when its text doesn't. */
+export function messageLink(url: string, text: string, cautious: boolean, links: DeceptiveLink[] = []): HTMLElement {
+  const follow = (e: MouseEvent) => {
+    e.preventDefault();
+    followLink(url, cautious, links);
+  };
+  return h('a', {
+    href: url,
+    rel: 'noopener noreferrer',
+    target: '_blank',
+    title: text.trim() === url ? undefined : url,
+    // Middle-click opens a tab without a `click`; it gets the same check.
+    on: { click: follow, auxclick: (e: MouseEvent) => { if (e.button === 1) follow(e); } },
+  }, text);
+}
+
+/** Text with the web addresses in it as links. */
+export function linkedText(text: string, cautious: boolean): (HTMLElement | string)[] {
+  return text.split(/(https?:\/\/[^\s<>"]+)/g).flatMap((p) => {
+    if (!/^https?:\/\//.test(p)) return p ? [p] : [];
+    const [url, rest] = trimUrl(p);
+    return [messageLink(url, url, cautious), rest];
+  });
+}
+
 function linkified(line: string, cautious: boolean): HTMLElement {
-  const div = h(line.startsWith('>') ? 'div.quote' : 'div');
-  for (const p of line.split(/(https?:\/\/[^\s<>"]+)/g)) {
-    if (/^https?:\/\//.test(p)) {
-      const [url, rest] = trimUrl(p);
-      div.appendChild(h('a', { href: url, rel: 'noopener noreferrer', target: '_blank', on: { click: (e: MouseEvent) => { e.preventDefault(); void openLink(url, cautious, []); } } }, url));
-      if (rest) div.appendChild(document.createTextNode(rest));
-    } else if (p) div.appendChild(document.createTextNode(p));
-  }
-  if (!line) div.appendChild(h('br'));
-  return div;
+  return h(line.startsWith('>') ? 'div.quote' : 'div', line ? linkedText(line, cautious) : h('br'));
+}
+
+/** "•••", which shows and hides `block`. `open` runs before it first shows. */
+export function quoteToggle(block: HTMLElement, open?: () => void): HTMLElement {
+  return h('button.quote-toggle', {
+    title: 'Show quoted text',
+    'aria-label': 'Show quoted text',
+    'aria-expanded': 'false',
+    on: {
+      click: (e: MouseEvent) => {
+        open?.();
+        open = undefined;
+        block.hidden = !block.hidden;
+        const button = e.currentTarget as HTMLElement;
+        button.classList.toggle('open', !block.hidden);
+        button.setAttribute('aria-expanded', String(!block.hidden));
+      },
+    },
+  }, '•••');
 }
 
 export function draftBanner(m: MessageDetail): HTMLElement {
@@ -125,8 +160,8 @@ export function draftBanner(m: MessageDetail): HTMLElement {
     h('button.link', { title: 'Open this draft in the composer', on: { click: () => void editDraft(m.id) } }, 'Edit draft'));
 }
 
-/** Plain text body: linkified, with quoted history folded behind a toggle. */
-export function textBody(text: string, cautious: boolean): HTMLElement {
+/** Plain text body: linkified, with quoted history folded behind a toggle, which `showHistory` starts open. */
+export function textBody(text: string, cautious: boolean, showHistory = false): HTMLElement {
   const pre = h('div.text-body');
   const lines = unwrap(text.replace(/\r\n?/g, '\n').replace(/\s+$/, '').split('\n'));
   let i = 0;
@@ -139,7 +174,9 @@ export function textBody(text: string, cautious: boolean): HTMLElement {
       if (i - start >= 2 || isAttribution(lines[start]) || lines.slice(i).every((l) => !l.trim())) {
         while (pre.lastElementChild?.matches('div') && !pre.lastElementChild.textContent?.trim()) pre.lastElementChild.remove();
         const block = h('div.quoted', { hidden: true }, lines.slice(start, i).map((l) => linkified(l, cautious)));
-        pre.append(h('button.quote-toggle', { title: 'Show quoted text', 'aria-label': 'Show quoted text', on: { click: (e: MouseEvent) => { block.hidden = !block.hidden; (e.currentTarget as HTMLElement).classList.toggle('open'); } } }, '•••'), block);
+        const toggle = quoteToggle(block);
+        if (showHistory) toggle.click();
+        pre.append(toggle, block);
         continue;
       }
       i = start;

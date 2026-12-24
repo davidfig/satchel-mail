@@ -10,6 +10,7 @@ import { store } from '../../state';
 import type { Address, MessageDetail, ReplyMode, Thread } from '../../types';
 import { looksDesigned, planFold, stripHtmlQuotes, threadMarkdown } from '../../lib/thread';
 import { attachments } from './attachments';
+import { htmlBody } from './html-body';
 import { draftBanner, htmlFrame, inviteCard, textBody, viewSource, warnings } from './message-body';
 
 /** Consecutive messages from one sender within this window share a name line. */
@@ -148,6 +149,8 @@ export class Conversation {
 
   private bubble(m: MessageDetail, showName: boolean, parent: MessageDetail | null): HTMLElement {
     const mine = this.mine(m.from);
+    const row = h(`div.convo-row${mine ? '.mine' : ''}`, { dataset: { msg: m.id } });
+    const swap = m.html_body ? () => row.replaceWith(this.card(m, { html: m.html_body!, quoted: null })) : undefined;
     const body = h(`div.bubble${mine ? '.out' : ''}`, { title: fullDate(m.date) });
     if (parent) {
       body.append(h('button.bubble-quote', { title: 'Jump to this message', on: { click: () => this.jumpTo(parent) } },
@@ -158,12 +161,10 @@ export class Conversation {
     if (m.flags.draft) body.append(draftBanner(m));
     if (m.invite) body.append(inviteCard(m, !!this.opts.spam));
     if (m.body_pending) body.append(h('p.muted', 'Downloading message…'));
-    else body.append(textBody(m.text_body, this.cautious(m)));
+    else body.append((swap && htmlBody(m, this.cautious(m), swap, this.isFirst(m))) || textBody(m.text_body, this.cautious(m), this.isFirst(m)));
     const atts = attachments(m);
     if (atts) body.append(atts);
 
-    const row = h(`div.convo-row${mine ? '.mine' : ''}`, { dataset: { msg: m.id } });
-    const swap = m.html_body ? () => row.replaceWith(this.card(m, { html: m.html_body!, quoted: null })) : undefined;
     const more = h('button.icon-btn.convo-more', { 'aria-label': 'Message actions', on: { click: (e: MouseEvent) => this.menu(e.currentTarget as HTMLElement, m, swap) } }, icon('more', 16));
     contextMenu(row, () => this.menuItems(m, swap));
     const time = h('time', { datetime: m.date }, clock(m.date));
@@ -175,7 +176,13 @@ export class Conversation {
     return row;
   }
 
+  /** The first message here has nothing above it, so what it quotes shows: it's the only copy of what came before. */
+  private isFirst(m: MessageDetail): boolean {
+    return this.thread.messages[0]?.id === m.id;
+  }
+
   private card(m: MessageDetail, formatted: { html: string; quoted: string | null }): HTMLElement {
+    if (formatted.quoted && this.isFirst(m)) formatted = { html: formatted.quoted, quoted: null };
     const card = h('article.convo-card', { dataset: { msg: m.id } });
     const head = h('header.convo-card-head',
       avatarLink(m.from),

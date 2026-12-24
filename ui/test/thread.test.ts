@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { DOMParser } from 'linkedom';
-import { findDeceptiveLink, latestFromOthers, followHref, followTarget, linkScheme, looksDesigned, planFold, routeLinks, stripHtmlQuotes, threadMarkdown, trimUrl } from '../src/lib/thread.ts';
+import { findDeceptiveLink, latestFromOthers, followHref, followTarget, linkScheme, looksDesigned, messageParts, planFold, routeLinks, stripHtmlQuotes, threadMarkdown, trimUrl } from '../src/lib/thread.ts';
 import type { MessageDetail } from '../src/types/index.ts';
 
 globalThis.DOMParser = DOMParser as unknown as typeof globalThis.DOMParser;
@@ -137,6 +137,89 @@ describe('stripHtmlQuotes', () => {
     assert.ok(r.html.includes('See inline.'));
     assert.ok(!r.html.includes('Answer 1.'));
     assert.ok(!r.html.includes('Thanks'));
+  });
+});
+
+describe('messageParts', () => {
+  const parts = (html: string) => messageParts(html).map((p) => [p.quoted, p.html]);
+  const GMAIL = '<div class="gmail_attr">On Mon, Bob wrote:</div>';
+
+  test('a message with no history is one part', () => {
+    assert.deepEqual(parts('<div>Hi</div>'), [[false, '<div>Hi</div>']]);
+  });
+
+  test('the history keeps its layout and the styles from above it', () => {
+    const [own, quoted, ...rest] = parts('<style>.box{color:red}</style><div>Yes.</div><div class="gmail_quote">' + GMAIL + '<blockquote class="gmail_quote"><table class="box"><tr><td>Soup</td></tr></table></blockquote></div>');
+    assert.equal(rest.length, 0);
+    assert.equal(own[0], false);
+    assert.ok(!String(own[1]).includes('Soup'));
+    assert.equal(quoted[0], true);
+    assert.match(String(quoted[1]), /^<style>.*<table class="box">/);
+    assert.ok(!String(quoted[1]).includes('Yes.'));
+  });
+
+  test('history nested in the same wrapper as the answer', () => {
+    const p = parts('<div class="WordSection1"><p>Fine.</p><div id="divRplyFwdMsg">From: Bob</div><p>Old</p></div>');
+    assert.deepEqual(p.map((x) => x[0]), [false, true]);
+    assert.equal(p[1][1], '<div class="WordSection1"><div id="divRplyFwdMsg">From: Bob</div><p>Old</p></div>');
+  });
+
+  test('answers between and below the quotes stay in view', () => {
+    const p = parts('<div>See below.</div><div class="gmail_quote">' + GMAIL + '<blockquote class="gmail_quote">Q1?</blockquote><div><br></div><div>A1.</div><blockquote class="gmail_quote">Q2?</blockquote><div>A2.</div></div>');
+    assert.deepEqual(p.map((x) => x[0]), [false, true, false, false, false]);
+    assert.ok(String(p[1][1]).includes('Q1?'));
+    assert.equal(p[2][1], '<div class="gmail_quote"><div>A1.</div></div>');
+    assert.ok(String(p[3][1]).includes('Q2?'));
+    assert.equal(p[4][1], '<div class="gmail_quote"><div>A2.</div></div>');
+  });
+
+  test('an answer written under the quote (Thunderbird)', () => {
+    const p = parts('<div class="moz-cite-prefix">On 10/20/26, Bob wrote:</div><blockquote type="cite">Thursday?</blockquote><p>Sure.</p>');
+    assert.deepEqual(p.map((x) => x[0]), [true, false]);
+    assert.equal(p[1][1], '<p>Sure.</p>');
+  });
+
+  test('what a forward passes on, and history with answers in it, starts open', () => {
+    const open = (note: string, head: string, subject = '') => messageParts(`<style>a{}</style><div>${note}</div><div id="divRplyFwdMsg">${head}</div><div>Original</div>`, subject)[1].open;
+    assert.equal(open('FYI', '---------- Forwarded message ---------<br>From: Bob'), true);
+    assert.equal(open('FYI', 'On Mon, Bob wrote:', 'Fwd: Hi'), false);
+    assert.equal(open('FYI', 'From: Bob', 'FW: Invoice'), true);
+    assert.equal(open('FYI', 'From: Bob', 'RE: FW: Invoice'), false);
+    assert.equal(open('<div>See my answers below</div><div>Thanks</div>', 'From: Bob', 'RE: Invoice'), true);
+    assert.equal(open('<style>img{display:inline}</style>Yes', 'From: Bob', 'RE: Invoice'), false);
+    assert.equal(open('My answers are below in red.', 'From: Bob', 'RE: Invoice'), true);
+  });
+
+  test('an answer under Yahoo history', () => {
+    const p = parts('<div class="yahoo_quoted" id="yahoo_quoted_1">On Mon, Bob wrote: Lunch?</div><div>Yes.</div>');
+    assert.deepEqual(p.map((x) => x[0]), [true, false]);
+  });
+
+  test('an answer that shares a line block with "On …, X wrote:" stays', () => {
+    for (const own of ['On my way!<br><br>On Mon, Dec 1, Bob wrote:', '<div>On my way!</div><div>On Mon, Dec 1, Bob wrote:</div>']) {
+      const p = messageParts(`<div>${own}</div><blockquote type="cite">Where are you?</blockquote><div>Bob</div>`);
+      assert.ok(p.some((x) => !x.quoted && x.html.includes('On my way!')));
+    }
+  });
+
+  test('pieces keep the formatting around them', () => {
+    const p = parts('<b>Now: <i>x</i> y<blockquote type="cite">q</blockquote>do it</b>');
+    assert.deepEqual(p.map((x) => x[1]), ['<b>Now: <i>x</i> y</b>', '<b><blockquote type="cite">q</blockquote></b>', '<b>do it</b>']);
+  });
+
+  test('a list split by quotes doesn’t start counting again', () => {
+    const p = parts('<ol><li>First<blockquote type="cite">q</blockquote></li><li>Second</li></ol>');
+    assert.ok(p.every((x) => !String(x[1]).includes('<ol')));
+  });
+
+  test('hostile mail in thousands of pieces is one part', () => {
+    const html = '<blockquote type="cite">z</blockquote>b' + '<div class="gmail_attr">-- Forwarded message</div>a'.repeat(2000);
+    assert.deepEqual(parts(html), [[false, html]]);
+  });
+
+  test('a forward with nothing typed is shown whole', () => {
+    const html = '<div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------</div><div>Original</div></div>';
+    assert.deepEqual(parts(html), [[false, html]]);
   });
 });
 

@@ -83,6 +83,18 @@ button.avatar-link:hover .avatar { box-shadow: 0 0 0 2px var(--accent-soft); }
 .quote-toggle { height: 18px; padding: 0 8px; font-size: 11px; letter-spacing: 1px; color: var(--text-3); border-radius: 9px; margin: 6px 0; }
 .quote-toggle.open { background: var(--hover); }
 .quoted { border-left: 2px solid var(--line-2); padding-left: 10px; }
+/* A bubble's formatted text (html-body.ts). */
+.text-body ul, .text-body ol { margin: 0; padding-left: 1.6em; }
+.text-body blockquote { margin: 2px 0; padding-left: 10px; border-left: 2px solid var(--line-2); color: var(--text-2); }
+.text-body img { max-width: 100%; height: auto; border-radius: 6px; vertical-align: bottom; }
+/* Reaches into the bubble's padding: in a narrow reader every pixel saves a broken word. */
+.quoted.framed { border: none; padding: 0; margin: 6px -8px; }
+.bubble .quoted.framed .html-wrap { padding: 6px; border-radius: 10px; }
+.text-body > .link, .quoted.framed > .link { height: auto; margin-top: 4px; padding: 0; white-space: normal; text-align: left; }
+.quoted.framed > .link { padding: 0 8px; }
+/* An open original gets the most room a bubble can have. */
+.convo-line:has(.quoted.framed:not([hidden])) { width: 100%; }
+.convo-line:has(.quoted.framed:not([hidden])) .bubble { flex: 1; max-width: min(760px, 100%); }
 .html-wrap { background: #fff; border-radius: 6px; }
 :root[data-theme="dark"] .html-wrap, :root:not([data-theme="light"]) .html-wrap { padding: 10px; }
 .html-body { width: 100%; border: none; display: block; min-height: 40px; }

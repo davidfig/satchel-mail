@@ -23,10 +23,11 @@ export interface PictureSource {
   name?: string;
 }
 
-/** HTML as a document. `picture` turns an `<img>`'s address into one we hold, or null to leave it out. */
-export function docFromHtml(html: string, picture: (src: string) => PictureSource | null = pasted): Node {
+/** HTML as a document. `picture` turns an `<img>`'s address into one we hold, or null to leave it out.
+ *  With `missing`, one left out leaves its description, or "picture" if it's a link, and is reported. */
+export function docFromHtml(html: string, picture: (src: string) => PictureSource | null = pasted, missing?: (alt: string) => void): Node {
   const dom = new DOMParser().parseFromString(`<!doctype html><html><head></head><body>${html}</body></html>`, 'text/html');
-  const reader = new Reader(picture);
+  const reader = new Reader(picture, missing);
   reader.children(dom.body, { marks: [], pre: false });
   return nodes.doc.create(null, reader.finish());
 }
@@ -66,9 +67,11 @@ class Reader {
   private endsInSpace = true;
   private depth = 0;
   private picture: (src: string) => PictureSource | null;
+  private missing?: (alt: string) => void;
 
-  constructor(picture: (src: string) => PictureSource | null) {
+  constructor(picture: (src: string) => PictureSource | null, missing?: (alt: string) => void) {
     this.picture = picture;
+    this.missing = missing;
   }
 
   finish(): Node[] {
@@ -150,7 +153,7 @@ class Reader {
 
   private image(el: Element, style: Style) {
     const p = this.picture(el.getAttribute('src') ?? '');
-    if (!p) return;
+    if (!p) return this.leftOut(el, style);
     const width = Number(el.getAttribute('width'));
     this.inline.push(nodes.image.create({
       src: p.src,
@@ -161,18 +164,29 @@ class Reader {
     this.endsInSpace = false;
   }
 
+  private leftOut(el: Element, style: Style) {
+    // A pixel or two is a tracker, not something to miss.
+    const tiny = ['width', 'height'].some((a) => /^\s*[0-2](px)?\s*$/.test(el.getAttribute(a) ?? ''));
+    if (!this.missing || tiny) return;
+    const alt = (el.getAttribute('alt') ?? '').trim();
+    this.missing(alt);
+    if (alt || style.marks.some((m) => m.type === marks.link)) this.text(`[${alt || 'picture'}]`, style);
+  }
+
   private list(el: Element, tag: string, style: Style) {
     this.endLine();
     const found = this.within(() => this.children(el, style));
-    const items: Node[] = [];
+    // Built up as plain lists: a node per addition would take forever on a long run of them.
+    const contents: Node[][] = [];
     for (const n of found) {
-      const last = items[items.length - 1];
-      if (n.type === nodes.list_item) items.push(n);
+      const last = contents[contents.length - 1];
+      if (n.type === nodes.list_item) contents.push(childrenOf(n));
       else if (isBlank(n)) continue;
       // Anything straight inside a list, like another list, belongs to the item before it.
-      else if (last) items[items.length - 1] = item([...childrenOf(last), n]);
-      else items.push(item([n]));
+      else if (last) last.push(n);
+      else contents.push([n]);
     }
+    const items = contents.map(item);
     if (!items.length) return;
     this.push(tag === 'UL' ? nodes.bullet_list.create(null, items) : nodes.ordered_list.create({ order: listStart(el.getAttribute('start')) }, items));
   }

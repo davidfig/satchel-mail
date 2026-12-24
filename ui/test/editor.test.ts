@@ -56,6 +56,19 @@ describe('reading HTML', () => {
     assert.equal(toHtml(read('<b style="font-weight:normal"><span style="font-weight:700">a</span>b<span style="font-style:italic">c</span></b>')), '<div><b>a</b>b<i>c</i></div>');
   });
 
+  test('a picture left out leaves its description and link when asked', () => {
+    let missed = 0;
+    const doc = docFromHtml('See <a href="https://x.test/c"><img alt="View chart"></a><a href="https://x.test/d"><img></a><img width="1" height="1" alt="t"><img>', () => null, () => missed++);
+    assert.equal(toHtml(doc), '<div>See <a href="https://x.test/c">[View chart]</a><a href="https://x.test/d">[picture]</a></div>');
+    assert.equal(missed, 3);
+  });
+
+  test('a long run of stray blocks in a list is read quickly', () => {
+    const start = performance.now();
+    docFromHtml('<ul><li>x</li>' + '<p>y</p>'.repeat(20_000) + '</ul>').check();
+    assert.ok(performance.now() - start < 5000);
+  });
+
   test('drops links and pictures that could do harm', () => {
     assert.equal(toHtml(read('<a href="javascript:alert(1)">a</a><img src="https://x.test/pixel.png"><img src="cid:none"><img src="data:image/svg+xml;base64,AA==">')), '<div>a</div>');
     const doc = read(`<img src="${PNG}" alt="cat.png" width="20">`);

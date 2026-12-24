@@ -1,6 +1,6 @@
 # 0019. Conversations as a chat-style stream
 
-- **Status:** Accepted
+- **Status:** Accepted; what bubbles show and the inline-reply fold changed by 0096
 - **Date:** 2026-10-23
 
 ## Context

@@ -22,7 +22,7 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0016 | [Name: Satchel Mail](0016-name.md) | Superseded by 0055 |
 | 0017 | [OAuth with PKCE and a loopback redirect](0017-oauth.md) | Accepted |
 | 0018 | [Hosted (cloud) version](0018-hosted-version.md) | Proposed — on hold |
-| 0019 | [Conversations as a chat-style stream](0019-conversation-stream.md) | Accepted |
+| 0019 | [Conversations as a chat-style stream](0019-conversation-stream.md) | Accepted; what bubbles show changed by 0096 |
 | 0020 | [Logo: a leather satchel with an envelope flap](0020-logo.md) | Accepted |
 | 0021 | [Shared UI components and our own tooltips](0021-shared-ui-components.md) | Accepted |
 | 0022 | [Files are the main way agents work with Satchel](0022-files-first-agents.md) | Accepted |
@@ -100,3 +100,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0093 | [One rule for what counts as an attachment](0093-one-rule-for-attachments.md) | Accepted; pictures in forwards changed by 0094 |
 | 0094 | [Replies and forwards keep the original as it looks](0094-originals-go-out-as-they-look.md) | Accepted |
 | 0095 | [A small formatting editor, built on ProseMirror](0095-a-small-formatting-editor.md) | Accepted |
+| 0096 | [Bubbles show formatting](0096-bubbles-show-formatting.md) | Accepted |
