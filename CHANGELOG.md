@@ -11,6 +11,14 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.34 (2026-12-24)
+
+- PDFs and other files that a sender's app marks "inline", as Apple Mail often does, now show as attachments, with a paperclip in the list. Before, nothing in Satchel showed they were there.
+- Forwarding a message now sends those files too, along with any pictures shown inside the message, logos included. They arrive as attachments.
+- If a forwarded message's files can't be downloaded, or the original has been deleted, Satchel now tells you instead of sending the forward without them.
+- An AI agent that isn't allowed to send attachments can no longer forward a message with an inline file or picture.
+- Mail you already have is corrected the first time you open Satchel after updating, without downloading anything again.
+
 ## 0.1.33 (2026-12-24)
 
 - Emails now show all of their text. When a sender put a file in the middle of a message, as Apple Mail can, Satchel showed only the text before it. When a mail server added a warning banner at the top, it could hide the whole message.
