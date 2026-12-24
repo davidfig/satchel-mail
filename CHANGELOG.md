@@ -11,6 +11,14 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.32 (2026-12-24)
+
+- Drag files onto a message you're writing to attach them. Dropping them on the reply box under a conversation works too: your reply opens in the full composer with the files attached. Folders can't be attached, so zip them first.
+- A draft you started in another app, such as Gmail, no longer loses its bold, lists or pictures without warning. Satchel writes plain text, so it now asks before converting a draft like that, and leaves the original alone if you don't.
+- Sending or closing a message right after attaching a large file now waits for the file, so it's never left out.
+- Closing a reply you'd moved to the full composer now keeps it in Drafts. If a draft can't be saved, the message stays open instead of closing.
+- In the web version, files over about 1.5 MB can now be attached.
+
 ## 0.1.31 (2026-12-15)
 
 - Pausing partway through typing an address no longer shows a "Save draft failed: Invalid To header" error. The draft saved to your mail server leaves out an address until you finish typing it; the draft on your computer keeps everything you typed.
