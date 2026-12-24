@@ -25,10 +25,9 @@ pub struct PlainDraft {
 pub fn plain_draft(raw: &[u8]) -> PlainDraft {
     let Some(p) = parse(raw) else { return PlainDraft::default() };
     let html = p.html.as_deref().unwrap_or_default();
-    let shown = |cid: &Option<String>| cid.as_ref().is_some_and(|c| !c.is_empty() && html.contains(c.as_str()));
     PlainDraft {
-        loses_formatting: has_formatting(html) || p.attachments.iter().any(|a| a.inline && (shown(&a.content_id) || a.mime_type.starts_with("image/"))),
-        attachments: p.attachments.iter().filter(|a| !(a.inline && shown(&a.content_id))).map(|a| a.id.clone()).collect(),
+        loses_formatting: has_formatting(html),
+        attachments: p.attachments.iter().filter(|a| !a.inline).map(|a| a.id.clone()).collect(),
         text: p.text,
     }
 }

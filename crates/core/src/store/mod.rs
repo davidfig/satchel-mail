@@ -253,7 +253,7 @@ fn open_conn(path: &Path) -> Result<Connection> {
 /// The schema version `schema.sql` creates. To change the schema, edit
 /// `schema.sql` to the new shape, bump this, and append to [`MIGRATIONS`] the
 /// SQL that takes a database from the previous version to this one.
-const SCHEMA_VERSION: i64 = 11;
+const SCHEMA_VERSION: i64 = 12;
 
 /// `MIGRATIONS[i]` upgrades a version `i + 1` database to version `i + 2`.
 const MIGRATIONS: &[&str] = &[
@@ -297,6 +297,25 @@ const MIGRATIONS: &[&str] = &[
     // message (0074).
     "ALTER TABLE messages ADD COLUMN ai_attachments INTEGER NOT NULL DEFAULT 0;
      CREATE INDEX IF NOT EXISTS messages_blob ON messages(blob_hash);",
+    // 12: files the sender marked inline count as attachments (0093), and so
+    // does everything but pictures shown in place and AMP versions. Whether
+    // a picture is shown takes the message itself: `reread_inline_pictures`.
+    // A damaged list is left alone.
+    // The new version makes a waiting proposal to forward one out of date.
+    "UPDATE messages SET version=version+1, mirrored=0, attachments_json=(
+         SELECT json_group_array(json(v)) FROM (
+             SELECT json_set(j.value, '$.inline', json(CASE WHEN lower(json_extract(j.value,'$.mime_type'))='text/x-amp-html'
+                 OR (json_extract(j.value,'$.inline') AND json_extract(j.value,'$.content_id') IS NOT NULL
+                     AND lower(json_extract(j.value,'$.mime_type')) LIKE 'image/%') THEN 'true' ELSE 'false' END)) AS v
+             FROM json_each(CASE WHEN json_valid(messages.attachments_json) THEN messages.attachments_json ELSE '[]' END) j ORDER BY j.key))
+     WHERE EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(messages.attachments_json) THEN messages.attachments_json ELSE '[]' END) j
+         WHERE (lower(json_extract(j.value,'$.mime_type'))='text/x-amp-html' AND NOT json_extract(j.value,'$.inline'))
+            OR (json_extract(j.value,'$.inline') AND lower(json_extract(j.value,'$.mime_type'))<>'text/x-amp-html'
+                AND (json_extract(j.value,'$.content_id') IS NULL OR lower(json_extract(j.value,'$.mime_type')) NOT LIKE 'image/%')));
+     UPDATE messages SET has_attachments=EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(messages.attachments_json) THEN messages.attachments_json ELSE '[]' END) j WHERE NOT json_extract(j.value,'$.inline'))
+     WHERE attachments_json<>'[]' AND has_attachments<>EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(messages.attachments_json) THEN messages.attachments_json ELSE '[]' END) j WHERE NOT json_extract(j.value,'$.inline'));
+     UPDATE threads SET has_attachments=EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=threads.id AND m.has_attachments=1)
+     WHERE has_attachments<>EXISTS (SELECT 1 FROM messages m WHERE m.thread_id=threads.id AND m.has_attachments=1);",
 ];
 
 /// Create or upgrade the schema, tracked in `PRAGMA user_version`.

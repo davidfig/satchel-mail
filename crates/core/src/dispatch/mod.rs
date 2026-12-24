@@ -231,6 +231,7 @@ impl Engine {
             }
             Command::Send { draft } => {
                 self.require_full()?;
+                self.fetch_forwarded(&draft).await?;
                 ok(json!({ "op_id": self.send(draft, &caller.actor())? }))
             }
             Command::ComposeReply { message_id, mode } => ok(self.compose_reply(&message_id, mode).await?),

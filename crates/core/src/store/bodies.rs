@@ -83,6 +83,33 @@ impl Store {
         Ok(())
     }
 
+    /// Messages with a stored copy and an inline part whose id sorts after
+    /// `after`, in id order, as (id, blob hash, attachments).
+    pub fn messages_with_inline(&self, after: &str, limit: u32) -> Result<Vec<(String, String, Vec<Attachment>)>> {
+        self.r(|c| {
+            let mut s = c.prepare("SELECT id, blob_hash, attachments_json FROM messages WHERE id>? AND blob_hash IS NOT NULL AND attachments_json LIKE '%\"inline\":true%' ORDER BY id LIMIT ?")?;
+            let rows = s
+                .query_map(params![after, limit], |r| Ok((r.get(0)?, r.get(1)?, from_json(&r.get::<_, String>(2)?))))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Correct a message's attachment list, and write it to the AI folder again.
+    pub fn set_attachments(&self, message_id: &str, attachments: &[Attachment]) -> Result<()> {
+        self.w(|c| {
+            c.execute(
+                "UPDATE messages SET attachments_json=?, has_attachments=?, version=version+1, mirrored=0 WHERE id=?",
+                params![to_json(&attachments), attachments.iter().any(|a| !a.inline), message_id],
+            )?;
+            Ok(())
+        })?;
+        if let Some(t) = self.thread_of(message_id)? {
+            self.recompute_thread(&t)?;
+        }
+        Ok(())
+    }
+
     /// How many messages have no stored copy (dated from `since`, if given).
     pub fn count_without_body(&self, account_id: &str, since: Option<DateTime<Utc>>) -> Result<u64> {
         self.r(|c| {

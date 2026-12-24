@@ -283,3 +283,34 @@ async fn uncompressed_copies_are_compressed_and_resized() {
     std::fs::write(gz.with_extension("eml"), &raw).unwrap();
     assert_eq!(engine.compress_batch(10).unwrap(), None, "not scanned again once done");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pictures_older_versions_hid_are_listed() {
+    let (engine, fake, account, _dir) = setup().await;
+    // Big enough that the stored copy leaves out what isn't a small inline picture.
+    let mail = |id: &str, html: &str| {
+        let pdf = "QUFB".repeat(50_000);
+        format!("From: Bob <bob@x.test>\r\nTo: me@x.test\r\nSubject: {id}\r\nMessage-ID: <{id}@x.test>\r\nDate: Tue, 20 Oct 2026 10:00:00 +0000\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html\r\n\r\n{html}\r\n--b\r\nContent-Type: image/jpeg; name=\"p.jpg\"\r\nContent-Disposition: inline; filename=\"p.jpg\"\r\nContent-ID: <p1>\r\nContent-Transfer-Encoding: base64\r\n\r\n{pdf}\r\n--b--\r\n").into_bytes()
+    };
+    deliver(&fake, "hidden", mail("hidden", "<p>See the photo</p>"), "INBOX");
+    deliver(&fake, "shown", mail("shown", "<p><img src=\"cid:p1\"></p>"), "INBOX");
+    sync(&engine, &account, "hidden").await;
+    sync(&engine, &account, "shown").await;
+    let row = |rid: &str| engine.store().message_row(&engine.store().message_id_by_remote(&account, rid).unwrap().unwrap()).unwrap().unwrap();
+    // As an older version left them.
+    for rid in ["hidden", "shown"] {
+        let mut atts = row(rid).attachments;
+        atts[0].inline = true;
+        engine.store().set_attachments(&row(rid).summary.id, &atts).unwrap();
+        assert!(!row(rid).summary.has_attachments);
+    }
+    engine.store().set_setting("inline_pictures", &"").unwrap();
+    let mut fixed = 0;
+    while let Some(n) = engine.reread_inline_pictures(1).unwrap() {
+        fixed += n;
+    }
+    assert_eq!(fixed, 1);
+    assert!(row("hidden").summary.has_attachments && !row("shown").summary.has_attachments);
+    assert_eq!(row("hidden").attachments[0].size, 150_000, "sizes stay those of the full message");
+    assert_eq!(engine.reread_inline_pictures(1).unwrap(), None, "done once");
+}

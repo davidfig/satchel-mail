@@ -97,7 +97,7 @@ impl Mirror<'_> {
             if !fl.is_empty() {
                 md.push_str(&format!("- flags: {}\n", fl.join(", ")));
             }
-            let atts: Vec<&Attachment> = m.attachments.iter().filter(|a| listed_attachment(a)).collect();
+            let atts: Vec<&Attachment> = m.attachments.iter().filter(|a| !a.inline).collect();
             if !atts.is_empty() {
                 md.push_str(&format!(
                     "- attachments: {}\n",

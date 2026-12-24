@@ -97,3 +97,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0090 | [Files dropped on a draft are attached](0090-drop-files-on-a-draft.md) | Accepted |
 | 0091 | [Ask before flattening a formatted draft](0091-ask-before-flattening-a-formatted-draft.md) | Accepted |
 | 0092 | [A message's text comes from all its parts](0092-text-from-every-part.md) | Accepted |
+| 0093 | [One rule for what counts as an attachment](0093-one-rule-for-attachments.md) | Accepted |

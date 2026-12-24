@@ -350,6 +350,74 @@ fn with_part(id: &str, subject: &str, mime: &str, disposition: &str, cid: Option
     .into_bytes()
 }
 
+/// `raw` from [`with_part`], with an HTML body that shows its picture.
+fn shows_logo(raw: Vec<u8>) -> Vec<u8> {
+    String::from_utf8(raw).unwrap().replace("text/plain\r\n\r\nSee attached.", "text/html\r\n\r\n<p>Hi <img src=\"cid:logo1\"></p>").into_bytes()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_sent_inline_is_forwarded_and_guarded() {
+    let (engine, fake, account, _dir) = setup().await;
+    deliver(&fake, "pdf", with_part("pdf", "Bill", "application/pdf", "inline; filename=\"bill.pdf\"", None), "INBOX");
+    deliver(&fake, "logo", shows_logo(with_part("logo", "Logo", "image/png", "inline; filename=\"logo.png\"", Some("logo1"))), "INBOX");
+    engine.handle(&Caller::User, Command::SyncNow { account_id: None }).await.unwrap();
+    let id = |rid: &str| engine.store().message_id_by_remote(&account, rid).ok().flatten();
+    wait_for(|| id("pdf").is_some() && id("logo").is_some()).await;
+    let detail: MessageDetail = serde_json::from_value(engine.handle(&Caller::User, Command::GetMessage { message_id: id("pdf").unwrap() }).await.unwrap()).unwrap();
+    assert!(detail.summary.has_attachments && !detail.attachments[0].inline);
+
+    let fwd = |rid: &str| Draft { account_id: account.clone(), to: vec![Address::new("bob@x.test")], subject: format!("Fwd {rid}"), forward_of: id(rid), ..Default::default() };
+    let no = agent(&engine, AgentPolicy::default()).await;
+    let propose = |rid: &str| Command::CreateProposal { action: ProposalAction::Draft { draft: fwd(rid) }, rationale: "r".into(), source_thread_ids: vec![] };
+    assert_eq!(engine.handle(&no, propose("pdf")).await.unwrap_err().code, ErrorCode::Forbidden);
+    assert_eq!(engine.handle(&no, propose("logo")).await.unwrap_err().code, ErrorCode::Forbidden, "a picture shown in place counts too");
+    engine.handle(&no, propose("r3")).await.unwrap();
+
+    for rid in ["pdf", "logo"] {
+        engine.handle(&Caller::User, Command::Send { draft: fwd(rid) }).await.unwrap();
+    }
+    wait_for(|| fake.sent.lock().unwrap().len() == 2).await;
+    for raw in fake.sent.lock().unwrap().iter() {
+        let p = satchel_mime::parse(raw).unwrap();
+        let names: Vec<_> = p.attachments.iter().map(|a| a.filename.as_str()).collect();
+        assert_eq!(names, if p.subject == "Fwd pdf" { ["bill.pdf"] } else { ["logo.png"] });
+        assert!(p.attachments.iter().all(|a| !a.inline && a.size == 9));
+    }
+
+    // With no stored copy its files are unknown: an agent that may not share
+    // them is refused, and a send downloads the message first.
+    let pdf = id("pdf").unwrap();
+    engine.store().set_attachments(&pdf, &[]).unwrap();
+    engine.store().drop_blob(&pdf).unwrap();
+    assert_eq!(engine.handle(&no, propose("pdf")).await.unwrap_err().code, ErrorCode::InvalidInput);
+    engine.handle(&Caller::User, Command::Send { draft: fwd("pdf") }).await.unwrap();
+    wait_for(|| fake.sent.lock().unwrap().len() == 3).await;
+    let last = satchel_mime::parse(fake.sent.lock().unwrap().last().unwrap()).unwrap();
+    assert_eq!(last.attachments.iter().map(|a| (a.filename.as_str(), a.size)).collect::<Vec<_>>(), [("bill.pdf", 9)]);
+
+    // The server's copy of a draft gets them too.
+    engine.store().drop_blob(&pdf).unwrap();
+    engine.handle(&Caller::User, Command::SaveDraft { draft: fwd("pdf") }).await.unwrap();
+    wait_for(|| !fake.drafts.lock().unwrap().is_empty()).await;
+    assert_eq!(satchel_mime::parse(&fake.drafts.lock().unwrap()[0]).unwrap().attachments.len(), 1);
+
+    // One that can't be downloaded isn't sent without its files.
+    engine.store().drop_blob(&pdf).unwrap();
+    fake.originals.lock().unwrap().clear();
+    fake.slim.lock().unwrap().clear();
+    let err = engine.handle(&Caller::User, Command::Send { draft: fwd("pdf") }).await.unwrap_err();
+    assert!(err.message.contains("couldn't download"), "{err:?}");
+    // Its draft is saved to the server all the same, holding nothing else up.
+    let saved = fake.drafts.lock().unwrap().len();
+    engine.handle(&Caller::User, Command::SaveDraft { draft: fwd("pdf") }).await.unwrap();
+    wait_for(|| fake.drafts.lock().unwrap().len() > saved).await;
+    // Nor is one whose original is gone.
+    let draft = fwd("logo");
+    engine.store().delete_message(draft.forward_of.as_ref().unwrap()).unwrap();
+    assert_eq!(engine.handle(&Caller::User, Command::Send { draft }).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(fake.sent.lock().unwrap().len(), 3);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn attachments_are_found_by_kind_and_name() {
     let (engine, fake, account, _dir) = setup().await;
@@ -359,13 +427,15 @@ async fn attachments_are_found_by_kind_and_name() {
         // Apple Mail sends documents inline; they're still attachments.
         ("a2", with_part("a2", "Bill 42", "application/pdf", "inline; filename=\"invoice-42.pdf\"", Some("pdf1"))),
         // A logo the signature shows in place isn't.
-        ("a3", with_part("a3", "Logo", "image/png", "inline; filename=\"logo.png\"", Some("logo1"))),
+        ("a3", shows_logo(with_part("a3", "Logo", "image/png", "inline; filename=\"logo.png\"", Some("logo1")))),
+        // The same picture where the message doesn't show it is.
+        ("a4", with_part("a4", "Photo", "image/png", "inline; filename=\"photo.png\"", Some("logo1"))),
     ];
     for (id, raw) in &mail {
         deliver(&fake, id, raw.clone(), "INBOX");
     }
     engine.handle(&Caller::User, Command::SyncNow { account_id: None }).await.unwrap();
-    wait_for(|| ["a1", "a2", "a3"].iter().all(|id| engine.store().message_id_by_remote(&account, id).ok().flatten().is_some())).await;
+    wait_for(|| ["a1", "a2", "a3", "a4"].iter().all(|id| engine.store().message_id_by_remote(&account, id).ok().flatten().is_some())).await;
     let user = Caller::User;
     let found = |q: &'static str| {
         let engine = engine.clone();
@@ -380,7 +450,8 @@ async fn attachments_are_found_by_kind_and_name() {
     assert_eq!(found("has:pptx").await, ["Deck"]);
     assert_eq!(found("has:pdf").await, ["Bill 42"]);
     assert_eq!(found("has:pdf,pptx").await, ["Bill 42", "Deck"]);
-    assert!(found("has:image").await.is_empty(), "signature logos don't count");
+    assert_eq!(found("has:image").await, ["Photo"], "signature logos don't count");
+    assert_eq!(found("has:attachment").await, ["Bill 42", "Deck", "Photo"], "the paperclip follows the same rule");
     assert_eq!(found("filename:plan_final").await, ["Deck"], "`_` is a character, not a wildcard");
     assert!(found("filename:plan%final").await.is_empty());
     assert_eq!(found("filename:invoice,plan").await, ["Bill 42", "Deck"]);

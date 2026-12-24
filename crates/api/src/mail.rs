@@ -138,11 +138,23 @@ pub struct Attachment {
     pub filename: String,
     pub mime_type: String,
     pub size: u64,
+    /// Part of the message as shown, not a file to list: a picture its HTML
+    /// shows in place, or its AMP version. The one rule for
+    /// what counts as an attachment (0093). What the sender marked "inline"
+    /// doesn't decide it: Apple Mail marks documents that way.
     pub inline: bool,
     pub content_id: Option<String>,
     /// Executable or script-like content (HTML pages, programs, macro documents).
     #[serde(default)]
     pub risky: bool,
+}
+
+impl Attachment {
+    /// Whether a forward carries it: every attachment, and the pictures the
+    /// message shows in place, which a plain text forward can't (0093).
+    pub fn forwarded(&self) -> bool {
+        !self.inline || self.mime_type.starts_with("image/")
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

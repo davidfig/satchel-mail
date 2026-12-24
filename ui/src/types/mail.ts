@@ -55,6 +55,7 @@ export interface Attachment {
   filename: string;
   mime_type: string;
   size: number;
+  /** Shown as part of the message, so not listed as a file (0093). */
   inline: boolean;
   content_id: string | null;
   /** Can run code or imitate a sign-in page. */

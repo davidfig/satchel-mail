@@ -58,14 +58,10 @@ impl Store {
                     ors.push(r"lower(json_extract(j.value,'$.filename')) LIKE ? ESCAPE '\'");
                     p.push(V::Text(if ext { format!("%.{}", esc(x)) } else { format!("%{}%", esc(x)) }));
                 }
-                // Not images a message's HTML shows in place (logos in
-                // signatures), nor Gmail's AMP bodies: the same rule as
-                // `listed_attachment` in the AI folder's history.
+                // Not what's shown as part of the message (0093).
                 format!(
                     "EXISTS (SELECT 1 FROM json_each(m.attachments_json) j WHERE ({}) \
-                     AND lower(json_extract(j.value,'$.mime_type'))<>'text/x-amp-html' \
-                     AND NOT (json_extract(j.value,'$.inline') AND json_extract(j.value,'$.content_id') IS NOT NULL \
-                              AND lower(json_extract(j.value,'$.mime_type')) LIKE 'image/%'))",
+                     AND NOT json_extract(j.value,'$.inline'))",
                     ors.join(" OR ")
                 )
             }

@@ -46,6 +46,46 @@ fn a_database_from_before_versioning_counts_as_version_1() {
 }
 
 #[test]
+fn files_older_versions_took_for_inline_become_attachments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("satchel.db");
+    drop(Store::open(&path).unwrap());
+    let c = Connection::open(&path).unwrap();
+    c.pragma_update(None, "foreign_keys", false).unwrap();
+    let att = |id: &str, mime: &str, inline: bool, cid: Option<&str>| Attachment { id: id.into(), filename: format!("{id}.x"), mime_type: mime.into(), size: 7, inline, content_id: cid.map(String::from), risky: false };
+    let cases = [
+        // (message, as stored, paperclip then, inline now, paperclip now)
+        ("pdf", vec![att("0", "application/pdf", true, Some("p")), att("1", "image/png", true, Some("logo")), att("2", "image/png", true, None)], false, vec![false, true, false], true),
+        ("logo", vec![att("0", "image/png", true, Some("logo"))], false, vec![true], false),
+        ("amp", vec![att("0", "text/x-amp-html", false, None)], true, vec![true], false),
+        ("file", vec![att("0", "application/pdf", false, None)], true, vec![false], true),
+        ("none", vec![], false, vec![], false),
+    ];
+    for (id, atts, clip, ..) in &cases {
+        c.execute("INSERT INTO messages (id, account_id, remote_id, thread_id, date, has_attachments, attachments_json) VALUES (?1, 'a', ?1, ?1, 0, ?2, ?3)", params![id, clip, to_json(atts)]).unwrap();
+        c.execute("INSERT INTO threads (id, account_id, subject, last_date, message_count, unread_count, flagged, has_attachments, snippet, latest_message_id, participants_json) VALUES (?1, 'a', '', 0, 1, 0, 0, ?2, '', ?1, '[]')", params![id, clip]).unwrap();
+    }
+    // A damaged list doesn't stop the database opening.
+    for (id, json) in [("empty", ""), ("cut", "[{\"id\":")] {
+        c.execute("INSERT INTO messages (id, account_id, remote_id, thread_id, date, has_attachments, attachments_json) VALUES (?1, 'a', ?1, ?1, 0, 0, ?2)", params![id, json]).unwrap();
+    }
+    c.pragma_update(None, "user_version", 11).unwrap();
+    drop(c);
+    drop(Store::open(&path).unwrap());
+    let c = Connection::open(&path).unwrap();
+    for (id, before, _, inline, clip) in &cases {
+        let (json, m, t, version): (String, bool, bool, i64) = c
+            .query_row("SELECT m.attachments_json, m.has_attachments, t.has_attachments, m.version FROM messages m JOIN threads t ON t.id=m.thread_id WHERE m.id=?", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+            .unwrap();
+        let after: Vec<Attachment> = serde_json::from_str(&json).unwrap();
+        assert_eq!(after.iter().map(|a| a.inline).collect::<Vec<_>>(), *inline, "{id}");
+        assert_eq!(after.iter().map(|a| (&a.id, a.size)).collect::<Vec<_>>(), before.iter().map(|a| (&a.id, a.size)).collect::<Vec<_>>(), "{id}");
+        assert_eq!((m, t), (*clip, *clip), "{id}");
+        assert_eq!(version > 1, matches!(*id, "pdf" | "amp"), "{id}: only changed messages get a new version");
+    }
+}
+
+#[test]
 fn background_reads_skip_the_users_connection() {
     let s = Store::open_in_memory().unwrap();
     // A slow user read holds its connection; background reads and the

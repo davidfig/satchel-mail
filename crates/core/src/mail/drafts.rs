@@ -149,6 +149,21 @@ impl Engine {
         Ok(())
     }
 
+    /// Download what a forward carries, if the stored copy lacks it.
+    pub(crate) async fn fetch_forwarded(&self, d: &Draft) -> Result<()> {
+        let Some(id) = &d.forward_of else { return Ok(()) };
+        // The first download may leave the attachments out; the second doesn't.
+        for _ in 0..2 {
+            let Some(m) = self.store.message_row(id)?.filter(|m| m.summary.account_id == d.account_id) else { return Ok(()) };
+            let stored = m.blob_hash.as_ref().is_some_and(|h| self.blobs.get(h).ok().flatten().is_some());
+            if stored && !(m.partial && m.attachments.iter().any(|a| a.forwarded())) {
+                break;
+            }
+            self.full_raw_for(id).await.map_err(|e| crate::error::err(ErrorCode::Network, format!("couldn't download the message being forwarded, so its attachments can't be included: {e:#}")))?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn send(&self, draft: Draft, actor: &str) -> Result<String> {
         if actor != "user" {
             return Err(forbidden("only the user can send mail"));

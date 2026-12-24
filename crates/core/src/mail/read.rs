@@ -151,14 +151,15 @@ impl Engine {
     pub(crate) async fn message_detail(&self, id: &str, force_remote: bool) -> Result<MessageDetail> {
         let mut m = self.store.message_row(id)?.ok_or_else(|| not_found("message"))?;
         // Inline images too big to keep in the stored copy come with the full message.
-        let big_inline = |m: &StoredMessage| m.partial && m.attachments.iter().any(|a| a.inline && a.size > satchel_mime::KEEP_INLINE_BYTES as u64);
+        let big = |a: &Attachment| a.inline && a.mime_type.starts_with("image/") && a.size > satchel_mime::KEEP_INLINE_BYTES as u64;
+        let big_inline = |m: &StoredMessage| m.partial && m.attachments.iter().any(big);
         let had_body = m.blob_hash.is_some();
         let mut raw = if big_inline(&m) { self.full_raw_for(id).await } else { self.raw_for(id).await };
         if !had_body && let Ok(Some(r)) = &raw {
             // Just downloaded, perhaps without attachment contents.
             m = self.store.message_row(id)?.ok_or_else(|| not_found("message"))?;
             let missing = |a: &Attachment| satchel_mime::attachment_bytes(r, &a.id).is_none_or(|(_, _, b)| b.is_empty());
-            if big_inline(&m) && m.attachments.iter().any(|a| a.inline && a.size > satchel_mime::KEEP_INLINE_BYTES as u64 && missing(a)) {
+            if big_inline(&m) && m.attachments.iter().any(|a| big(a) && missing(a)) {
                 raw = self.full_raw_for(id).await;
             }
         }

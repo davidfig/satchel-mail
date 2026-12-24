@@ -11,17 +11,6 @@ use chrono::{DateTime, Duration};
 /// Larger attachments are left out.
 pub(crate) const MAX_ATTACHMENT: u64 = 25 * 1024 * 1024;
 
-/// Whether a part is something the sender attached, as the folder and
-/// search's `filename:` and `has:<kind>` count it (0077): not an image the
-/// HTML shows in place (a logo in a signature), nor Gmail's AMP body, which
-/// comes named like an attachment but is another version of the message.
-/// Apple Mail marks attached documents inline, so inline alone doesn't rule
-/// one out.
-pub(crate) fn listed_attachment(a: &Attachment) -> bool {
-    let shown_in_place = a.inline && a.content_id.is_some() && a.mime_type.to_ascii_lowercase().starts_with("image/");
-    !shown_in_place && !a.mime_type.eq_ignore_ascii_case("text/x-amp-html")
-}
-
 /// The file each of the `n`th message's attachments is written to, in the
 /// thread's `attachments/`: `<n>-<name>`. Only those the folder takes.
 pub(super) fn attachment_files(n: usize, atts: &[&Attachment]) -> Vec<(String, String)> {
@@ -61,7 +50,7 @@ impl Mirror<'_> {
         let msgs = self.visible_messages(thread_id)?;
         let Some((i, m)) = msgs.iter().enumerate().find(|(_, m)| m.summary.id == message_id) else { return Ok(false) };
         let dir = self.root().join(rel).join("attachments");
-        let atts: Vec<&Attachment> = m.attachments.iter().filter(|a| listed_attachment(a)).collect();
+        let atts: Vec<&Attachment> = m.attachments.iter().filter(|a| !a.inline).collect();
         let mut all = true;
         for (id, file) in attachment_files(i + 1, &atts) {
             match satchel_mime::attachment_bytes(raw, &id) {

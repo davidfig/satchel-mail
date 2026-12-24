@@ -71,7 +71,7 @@ impl Engine {
             return Ok(false);
         }
         let Some(row) = self.store.message_row(id)? else { return Ok(false) };
-        let wanted = row.attachments.iter().any(|a| crate::ai_folder::listed_attachment(a) && a.size <= crate::ai_folder::MAX_ATTACHMENT);
+        let wanted = row.attachments.iter().any(|a| !a.inline && a.size <= crate::ai_folder::MAX_ATTACHMENT);
         let stored = if row.partial { None } else { row.blob_hash.as_ref().and_then(|h| self.blobs.get(h).ok().flatten()) };
         let raw = match stored {
             _ if !wanted => None,

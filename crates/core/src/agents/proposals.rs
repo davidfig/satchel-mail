@@ -101,7 +101,11 @@ impl Engine {
                     if m.summary.account_id != draft.account_id {
                         return Err(invalid("the forwarded message is in a different account than the draft"));
                     }
-                    if !agent.policy.allow_attachments && m.attachments.iter().any(|a| !a.inline) {
+                    // Its attachment list is only sure once it's downloaded.
+                    if !agent.policy.allow_attachments && m.blob_hash.is_none() {
+                        return Err(invalid("the forwarded message isn't downloaded yet, so its attachments can't be checked; it can be forwarded once the user opens it"));
+                    }
+                    if !agent.policy.allow_attachments && m.attachments.iter().any(|a| a.forwarded()) {
                         return Err(forbidden("the forwarded message has attachments, and attachments are not enabled for this agent"));
                     }
                     versions.insert(format!("msg:{fwd}"), m.version);

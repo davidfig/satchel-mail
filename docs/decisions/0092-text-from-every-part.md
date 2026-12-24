@@ -21,7 +21,7 @@ be the whole message.
 - The joined HTML is sanitized as a whole, like any other.
 - `Parsed::past_first` marks messages where that differs from reading only the
   first part. Once per database, a background pass
-  (`engine/split_bodies.rs`) rereads every stored copy and has the preview,
+  (`engine/reread.rs`) rereads every stored copy and has the preview,
   search entry and AI folder file redone for the marked ones, and for any
   whose stored preview differs from the new one. Nothing is
   downloaded again: stored copies always kept all the text parts. The pass

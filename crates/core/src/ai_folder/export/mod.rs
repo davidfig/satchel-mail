@@ -11,7 +11,7 @@ mod status;
 mod threads;
 mod visible;
 
-pub(crate) use attachments::{MAX_ATTACHMENT, listed_attachment};
+pub(crate) use attachments::MAX_ATTACHMENT;
 use attachments::attachment_files;
 pub(crate) use contacts::contact_file;
 

@@ -117,7 +117,7 @@ fn row(r: &crate::store::HistoryRow, mailboxes: &HashMap<String, String>, mine: 
         "flagged": s.flags.flagged,
         "answered": s.flags.answered,
         "draft": s.flags.draft,
-        "attachments": r.attachments.iter().filter(|a| listed_attachment(a)).map(|a| serde_json::json!({ "name": a.filename, "type": a.mime_type, "size": a.size })).collect::<Vec<_>>(),
+        "attachments": r.attachments.iter().filter(|a| !a.inline).map(|a| serde_json::json!({ "name": a.filename, "type": a.mime_type, "size": a.size })).collect::<Vec<_>>(),
         "snippet": satchel_mime::agent_text(&s.snippet),
     })
 }

@@ -75,6 +75,10 @@ pub fn parse(raw: &[u8]) -> Option<Parsed> {
     let html = bodies.html();
     let text = bodies.text(html.as_deref());
 
+    // Pictures the HTML shows in place, each by the first part with its id.
+    let pictured = |p: &mail_parser::MessagePart| p.content_id().is_some() && p.content_type().is_some_and(|c| c.ctype().eq_ignore_ascii_case("image"));
+    let mut pictures = html.as_deref().filter(|_| msg.attachments().any(pictured)).map(shown_pictures).unwrap_or_default();
+
     let mut attachments = Vec::new();
     let mut calendar_parts = Vec::new();
     for (i, part) in msg.attachments().enumerate() {
@@ -93,11 +97,10 @@ pub fn parse(raw: &[u8]) -> Option<Parsed> {
                 calendar_parts.push(String::from_utf8_lossy(part.contents()).into_owned());
             }
         }
-        let inline = part
-            .content_disposition()
-            .map(|d| d.is_inline())
-            .unwrap_or(false)
-            || (part.content_id().is_some() && part.attachment_name().is_none());
+        // Many senders mark real files inline, so that alone hides nothing (0093).
+        let marked = part.content_disposition().is_some_and(|d| d.is_inline()) || (part.content_id().is_some() && part.attachment_name().is_none());
+        let picture = mime_type.starts_with("image/") && part.content_id().is_some_and(|c| pictures.remove(&picture_id(c)));
+        let inline = (marked && picture) || (mime_type == "text/x-amp-html" && !part.content_disposition().is_some_and(|d| d.is_attachment()));
         // Checked before cleaning, so hidden characters can't change the verdict;
         // inline parts too, since clients still offer them for saving.
         let risky = is_risky_attachment(part.attachment_name().unwrap_or(""), &mime_type);
@@ -232,7 +235,7 @@ pub fn inline_data_urls(raw: &[u8]) -> Vec<(String, String)> {
         let Some(cid) = part.content_id() else { continue };
         let ct = part
             .content_type()
-            .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")))
+            .map(|c| format!("{}/{}", c.ctype(), c.subtype().unwrap_or("octet-stream")).to_ascii_lowercase())
             .unwrap_or_else(|| "application/octet-stream".into());
         if !ct.starts_with("image/") {
             continue;
