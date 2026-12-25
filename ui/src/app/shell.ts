@@ -13,7 +13,8 @@ import { type MailSource, type View, store } from '../state';
 import type { Account, Mailbox, MailboxRole } from '../types';
 import { CalendarView } from '../views/calendar';
 import { ContactsView } from '../views/contacts';
-import { openComposer } from '../views/mail/composer';
+import { openComposer, unsavedBanners } from '../views/mail/composer';
+import { onUnsaved } from '../views/mail/unsaved';
 import { MailView } from '../views/mail';
 import { ReviewView } from '../views/review';
 import { SettingsView } from '../views/settings';
@@ -50,8 +51,8 @@ async function markAllRead(mailboxId: string | null, role: MailboxRole | null, s
 export class Shell {
   private sidebar = h('nav.sidebar', { 'aria-label': 'Navigation' });
   private content = h('main.content');
-  /** Above every view: accounts that were signed out. */
-  private banners = h('div.signin-banners');
+  /** Above every view: messages that couldn't be saved, and accounts that were signed out. */
+  private banners = h('div.app-banners');
   private app = h('div.app', this.sidebar, h('div.main-column', this.banners, this.content));
   /** Each view, and what it adds to the sidebar under the nav. `side` is an
    *  `<aside>`, so patching the sidebar never reuses it as another node. */
@@ -65,16 +66,21 @@ export class Shell {
     store.subscribe((_, changed) => {
       if (changed.has('view')) this.showView();
       if (changed.has('view') || changed.has('source')) writeJson(LOCATION_KEY, { view: store.state.view, source: store.state.source });
-      if (changed.has('accounts')) patch(this.banners, ...signInBanners(store.state.accounts));
+      if (changed.has('accounts')) this.renderBanners();
       if (['view', 'accounts', 'mailboxes', 'smartFolders', 'pendingProposals', 'source', 'favorites'].some((k) => changed.has(k as never))) this.renderSidebar();
     });
-    patch(this.banners, ...signInBanners(store.state.accounts));
+    onUnsaved(() => this.renderBanners());
+    this.renderBanners();
     this.renderSidebar();
     this.showView();
     this.bindKeys();
     installMenu(this);
     watchSignOuts();
     window.addEventListener('focus', throttled(() => void api.syncNow(null).catch(() => {}), SYNC_ON_FOCUS_EVERY_MS));
+  }
+
+  private renderBanners() {
+    patch(this.banners, ...unsavedBanners(), ...signInBanners(store.state.accounts));
   }
 
   toggleSidebar() {

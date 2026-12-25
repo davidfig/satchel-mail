@@ -2,9 +2,9 @@
 // once that it installed. Both toasts open What's New at that version (0082).
 
 import { transport } from '../transport';
-import { errorToast, toast, type ToastHandle } from '../lib/ui';
+import { confirmDialog, errorToast, toast, type ToastHandle } from '../lib/ui';
 import { showChangelog } from './changelog';
-import { composing } from '../views/mail/composer';
+import { atRisk, composing } from '../views/mail/composer';
 import { replyTyped } from '../views/mail/reply-box';
 import { AUTO_UPDATE_TICK_MS, autoUpdateMinutes, autoUpdateTick, storedLastUpdate, storeLastUpdate, watchActivity, type AutoUpdateHost } from './auto-update';
 
@@ -26,11 +26,26 @@ function whatsNewUpcoming(version: string) {
   });
 }
 
+/** Installs the update the user asked for, asking first if that would lose something they've written. */
+async function restart(version: string) {
+  let saving: ToastHandle | null = null;
+  const slow = window.setTimeout(() => { saving = toast('Saving your message…', { persist: true }); }, 300);
+  const risks = await atRisk();
+  clearTimeout(slow);
+  (saving as ToastHandle | null)?.dismiss();
+  if (replyTyped()) risks.push('A reply you’ve typed hasn’t been sent.');
+  if (risks.length && !(await confirmDialog('Restart anyway?', `${risks.join(' ')} Restarting now loses unsaved work.`, 'Restart anyway', true))) {
+    offer(version);
+    return;
+  }
+  await transport.host('install_update').catch(errorToast);
+}
+
 function offer(version: string) {
   toast(`satchel.email ${version} is ready to install`, {
     sticky: true,
     action: [
-      { label: 'Restart to update', run: () => void transport.host('install_update').catch(errorToast) },
+      { label: 'Restart to update', run: () => void restart(version) },
       whatsNewUpcoming(version),
     ],
   });

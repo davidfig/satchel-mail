@@ -1,7 +1,8 @@
 // Updating by itself (desktop app, Settings → General → Update automatically, 0083). Once
 // the app has been left alone for the chosen time and nothing is in flight (no composer or
-// dialog open, no reply being typed, no send waiting out its undo window), an update that
-// has finished downloading is installed and the app restarts. Off unless turned on.
+// dialog open, no reply being typed, no message left unsaved, no send waiting out its undo
+// window), an update that has finished downloading is installed and the app restarts. Off
+// unless turned on.
 // No app imports, so tests can load it.
 
 /** The choices offered: minutes without activity before updating; 0 is off. */

@@ -9,29 +9,92 @@ import { store } from '../../state';
 import type { Draft } from '../../types';
 import { addrField } from './address-field';
 import { composerFiles } from './composer-files';
+import { draftSaver } from './draft-saver';
 import { createEditor, formatMenu, isInPlace } from './editor/index';
 import { originalBlock } from './original';
 import { sendsWaiting, sendWithUndo } from './sending';
+import { closedSaved, drop, hold, holdsUnsaved, holdUnlessSaved, reopen, unsaved, type Unsaved, unsavedName } from './unsaved';
 
-/** The open composer. `keep` saves its draft, closes it, and says whether
- *  there was a draft to keep; `save` saves it with any files still being read. */
-let open: { keep: () => boolean; save: () => Promise<boolean> } | null = null;
+/** The open composer. `keep` saves its draft and closes it, holding on to a
+ *  message that can't be saved; `save` saves it with any files still being read;
+ *  `dirty` says whether anything is left to save; `has` whether it's this
+ *  draft, by its id or its message in Drafts. */
+let open: { keep: () => void; save: () => Promise<boolean>; dirty: () => boolean; has: (source: string, id?: string | null) => boolean } | null = null;
+/** How often a message has been opened (or asked for) and closed, so a draft
+ *  that loads slowly can tell what it read is out of date. */
+let opens = 0;
+let closes = 0;
 
-/** Why the app shouldn't restart now, for updating by itself: a message being written or about to send. */
+/** Why the app shouldn't restart now, for updating by itself: a message being written, not saved, or about to send. */
 export function composing(): string | null {
-  return open ? 'composer open' : sendsWaiting() ? 'send waiting' : null;
+  return open ? 'composer open' : holdsUnsaved() ? 'message not saved' : sendsWaiting() ? 'send waiting' : null;
+}
+
+/** What restarting now would lose, once what can be saved is: a sentence for
+ *  each. A save that takes longer than `limit` counts as not saved. */
+export async function atRisk(limit = 10_000): Promise<string[]> {
+  let late = false;
+  const settle = async () => {
+    let seen, saved;
+    do {
+      seen = opens + closes;
+      saved = !open || (await open.save());
+      await closedSaved();
+      // Something may have been typed, opened or closed meanwhile.
+    } while (!late && (seen !== opens + closes || (saved && open?.dirty())));
+  };
+  let timer: number | undefined;
+  await Promise.race([settle(), new Promise((r) => (timer = window.setTimeout(r, limit)))]);
+  clearTimeout(timer);
+  late = true;
+  return [
+    open?.dirty() && 'The message you’re writing isn’t saved to Drafts.',
+    unsaved().length > 0 ? 'A message you closed couldn’t be saved to Drafts. You can reopen it from the bar at the top.'
+      : holdsUnsaved() && 'A message you closed is still being saved.',
+    sendsWaiting() && 'A message is about to be sent, and may not go out.',
+  ].filter((s) => typeof s === 'string');
+}
+
+const reopenUnsaved = (m: Unsaved) => reopen(m, ({ draft, title, source }) => openComposer(draft, { title, source, unsaved: true }));
+
+/** Whether this draft is open, or was closed unsaved and now reopened: either is newer than what's in Drafts. */
+function resume(source: string, id?: string | null): boolean {
+  if (open?.has(source, id)) return true;
+  const newer = unsaved().find((m) => m.source === source || (!!id && m.draft.id === id));
+  if (newer) reopenUnsaved(newer);
+  return !!newer;
+}
+
+/** One banner per message that couldn't be saved. They stay until it's opened again. */
+export function unsavedBanners(): HTMLElement[] {
+  return unsaved().map((m) =>
+    h('div.banner.warn', { role: 'status' },
+      icon('warning', 16),
+      h('span.grow', h('span.unsaved-name', unsavedName(m)), ' couldn’t be saved to Drafts, and will be lost if you quit.'),
+      h('button', { title: 'Open this message again, to save or send it', on: { click: () => reopenUnsaved(m) } }, 'Reopen')));
 }
 
 /** Open a message from Drafts in the composer, to finish and send it. */
 export async function editDraft(messageId: string) {
+  const turn = ++opens;
   try {
+    if (resume(messageId)) return;
     // It may be the draft already open: read it with its latest changes.
     if (open && !(await open.save())) {
       toast('Couldn’t save the message you’re writing, so the draft wasn’t opened.', { kind: 'error', ms: 7000 });
       return;
     }
-    const { loses_formatting, ...draft } = await api.editDraft(messageId);
-    openComposer(draft, { title: 'Draft', losesFormatting: loses_formatting });
+    let read, seen;
+    do {
+      seen = closes;
+      await closedSaved();
+      read = await api.editDraft(messageId);
+      // Another message was opened meanwhile: that's the one wanted now.
+      if (turn !== opens) return;
+      // One closed meanwhile may have been this draft, saved after it was read.
+    } while (seen !== closes);
+    const { loses_formatting, ...draft } = read;
+    if (!resume(messageId, draft.id)) openComposer(draft, { title: 'Draft', source: messageId, losesFormatting: loses_formatting });
   } catch (e) {
     errorToast(e);
   }
@@ -39,6 +102,8 @@ export async function editDraft(messageId: string) {
 
 export function openComposer(initial: Partial<Draft> & { account_id?: string }, opts: {
   title?: string;
+  /** The message in Drafts it's opened from. */
+  source?: string;
   /** The original has formatting this can't keep: read-only until converted (0091). */
   losesFormatting?: boolean;
   /** What it opens with isn't saved anywhere yet, so closing it must save. */
@@ -47,16 +112,15 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   dropped?: Dropped;
 } = {}) {
   // Another composer (a reply, a mailto link) saves this one's draft first.
-  if (open?.keep()) toast('Your other message was saved to Drafts.');
+  opens++;
+  open?.keep();
   const accounts = store.state.accounts;
-  if (!accounts.length) {
-    toast('Add an account in Settings first.', { kind: 'error' });
-    return;
-  }
+  // The account may have been removed since the message was written.
+  const account = accounts.find((a) => a.id === initial.account_id) ?? accounts[0];
   const draft: Draft = {
     id: initial.id ?? null,
-    account_id: initial.account_id ?? accounts[0].id,
-    from: initial.from ?? null,
+    account_id: account?.id ?? initial.account_id ?? '',
+    from: initial.account_id && initial.account_id !== account?.id ? null : initial.from ?? null,
     to: initial.to ?? [],
     cc: initial.cc ?? [],
     bcc: initial.bcc ?? [],
@@ -71,53 +135,37 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     // Its own list: the caller may keep the draft it passed (the reply box does).
     attachments: [...(initial.attachments ?? [])],
   };
+  if (!account) {
+    if (opts.unsaved) hold({ draft, title: opts.title, source: opts.source });
+    toast('Add an account in Settings first.', { kind: 'error' });
+    return;
+  }
   let to = draft.to.map(formatAddress).join(', ');
   let cc = draft.cc.map(formatAddress).join(', ');
   let bcc = draft.bcc.map(formatAddress).join(', ');
-  let dirty = !!opts.unsaved;
-  let discarded = false;
-  /** The last save failed: autosave waits for a change before trying again. */
-  let saveFailed = false;
-  let saving: Promise<boolean> | null = null;
+  /** Discarded or sent: there's nothing left to save. */
+  let gone = false;
+  /** This message in the unsaved list, once closed without being saved. */
+  let held: Unsaved | null = null;
   let locked = !!opts.losesFormatting;
   let closed = false;
+  /** A file being read when it was saved couldn't be, which its own message says. */
+  let unreadable = false;
 
   const collect = (): Draft => {
     const { pictures, ...body } = editor.value();
     return { ...draft, ...body, attachments: [...draft.attachments, ...pictures], to: parseAddresses(to), cc: parseAddresses(cc), bcc: parseAddresses(bcc) };
   };
 
-  /** Whether everything is saved. What couldn't be stays unsaved, to try again. */
-  const save = async (): Promise<boolean> => {
-    // One save at a time: a second one before the first returns the draft's
-    // id would create another draft.
-    while (saving) await saving;
-    if (!dirty || discarded) return true;
-    dirty = false;
-    saving = (async () => {
-      try {
-        const r = await api.saveDraft(collect());
-        draft.id = r.draft_id;
-        saveFailed = false;
-        status.textContent = 'Draft saved';
-        return true;
-      } catch (e) {
-        dirty = saveFailed = true;
-        status.textContent = 'Could not save draft';
-        console.warn(e);
-        return false;
-      } finally {
-        saving = null;
-      }
-    })();
-    return saving;
-  };
-  const autosave = window.setInterval(() => void (saveFailed || save()), 4000);
-  const touch = () => {
-    dirty = true;
-    saveFailed = false;
-    status.textContent = '';
-  };
+  const saver = draftSaver({
+    write: async () => { draft.id = (await api.saveDraft(collect())).draft_id; },
+    gone: () => gone,
+    status: (text) => { status.textContent = text; },
+    unsaved: !!opts.unsaved,
+  });
+  const { touch } = saver;
+  /** Whether anything is left to save, files still being read included. */
+  const dirty = () => saver.dirty() || (!gone && files.reading());
 
   // Every account's address, each followed by its send-as addresses (0072).
   const fromEmail = draft.from?.email.toLowerCase();
@@ -169,7 +217,13 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   const files = composerFiles(draft, {
     status,
     changed: touch,
-    unlock: async () => (await convert()) && !closed,
+    unlock: async () => {
+      if (sending) {
+        toast('This message is being sent, so nothing was added to it.', { kind: 'error' });
+        return false;
+      }
+      return (await convert()) && !closed;
+    },
     carried: original.carried,
     addPicture: editor.addPicture,
   });
@@ -195,10 +249,16 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     return true;
   };
 
+  /** Sent or discarded, so no copy of it should stay behind. */
+  const forget = () => {
+    gone = true;
+    if (held) drop(held);
+  };
   const close = () => {
     if (closed) return;
     closed = true;
-    clearInterval(autosave);
+    closes++;
+    saver.stop();
     editor.destroy();
     panel.remove();
     document.removeEventListener('keydown', onKey, true);
@@ -206,58 +266,90 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   };
   /** Saves what's there, files still being read included. */
   const finish = async () => {
-    if (files.reading()) await files.settled();
-    return save();
+    if (files.reading() && !(await files.settled())) unreadable = true;
+    return saver.save();
   };
   /** Closes it once it's saved; stays open if it can't be. */
   const leave = async () => {
     do {
       if (!(await finish())) {
+        // Another message may have closed it meanwhile, and holds on to it.
+        if (closed) return;
         toast('Couldn’t save this draft, so it’s still open.', { kind: 'error', ms: 7000 });
         return;
       }
       // Typing or dropping more while it saved needs another go.
-    } while ((dirty || files.reading()) && !discarded);
+    } while (dirty());
     close();
   };
   const discard = async () => {
     if ((locked || files.reading() || draft.attachments.length || editor.value().body_text.trim() || draft.subject.trim()) && !(await confirmDialog('Discard draft?', 'This draft will be deleted.', 'Discard', true))) return;
     // A save or file still on its way must not bring it back.
-    discarded = true;
-    clearInterval(autosave);
-    if (saving) await saving;
+    forget();
+    saver.stop();
+    await saver.settled();
     if (draft.id) await api.deleteDraft(draft.id).catch(() => {});
     close();
   };
   // Send awaits a save (and maybe a confirm) before closing; a second
   // Cmd+Enter or click in that time must not send another copy.
   let sending = false;
+  /** Lets nothing in the composer be changed or pressed. Its parts are made
+   *  inert, not the panel, or clicks would reach what's behind it; the panel
+   *  takes the focus, so keys typed meanwhile aren't shortcuts. Returns the way back. */
+  const freeze = () => {
+    const focus = document.activeElement as HTMLElement | null;
+    const inert = (on: boolean) => { for (const el of panel.children) (el as HTMLElement).inert = on; };
+    inert(true);
+    panel.tabIndex = -1;
+    panel.focus();
+    return () => {
+      if (closed) return;
+      inert(false);
+      const { activeElement } = document;
+      panel.removeAttribute('tabindex');
+      // Unless they've moved on to something else.
+      if (activeElement && activeElement !== panel && activeElement !== document.body) return;
+      if (focus && focus !== editor.view.dom && panel.contains(focus)) focus.focus();
+      else editor.view.focus();
+    };
+  };
   const send = async () => {
     if (sending) return;
     sending = true;
+    let thaw = () => {};
     try {
-      if (!(await convert())) return;
+      if (locked && !(await convert())) return;
+      thaw = freeze();
       // A file dropped just before Send goes with it. If it can't, don't
       // send without it.
       if (files.reading() && !(await files.settled())) return;
       if (closed) return;
-      const d = collect();
-      if (!d.to.length && !d.cc.length && !d.bcc.length) {
+      const checked = collect();
+      if (!checked.to.length && !checked.cc.length && !checked.bcc.length) {
         toast('Add at least one recipient.', { kind: 'error' });
         return;
       }
-      if (!d.subject.trim() && !(await confirmDialog('Send without a subject?', 'This message has no subject.', 'Send'))) return;
-      await saving;
-      if (dirty) await save();
-      d.id = draft.id;
-      const unsaved = dirty;
+      if (!checked.subject.trim() && !(await confirmDialog('Send without a subject?', 'This message has no subject.', 'Send'))) return;
+      await saver.save();
+      // Another message may have closed it meanwhile, which saves it too.
+      await saver.settled();
+      const notSaved = saver.dirty();
+      // To the addresses that were checked, whatever changed since.
+      const d = { ...collect(), to: checked.to, cc: checked.cc, bcc: checked.bcc };
+      forget();
       close();
-      sendWithUndo(d, () => openComposer(d, { title: opts.title, unsaved }));
+      sendWithUndo(d, () => openComposer(d, { title: opts.title, source: opts.source, unsaved: notSaved }));
     } finally {
       sending = false;
+      thaw();
     }
   };
   const onKey = (e: KeyboardEvent) => {
+    if (sending && document.activeElement === panel) {
+      e.stopPropagation();
+      return;
+    }
     // Only from the composer (or nowhere in particular): Cmd+Enter in another
     // text box, like the inline reply, belongs to that box.
     const focus = document.activeElement;
@@ -320,18 +412,18 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   document.body.appendChild(panel);
   open = {
     save: finish,
+    dirty,
+    has: (source, id) => opts.source === source || (!!id && draft.id === id),
     keep: () => {
-      const kept = dirty || files.reading() || draft.id !== null;
-      void finish().then((ok) => {
-        if (ok) return;
-        toast('Couldn’t save your other message to Drafts.', {
-          kind: 'error',
-          persist: true,
-          action: { label: 'Reopen', title: 'Open it again', run: () => openComposer(collect(), { title: opts.title, unsaved: true }) },
-        });
-      });
+      const kept = dirty() || draft.id !== null;
+      const saved = holdUnlessSaved(finish(), () => (gone ? null : (held = { draft: collect(), title: opts.title, source: opts.source })));
       close();
-      return kept;
+      void saved.then((ok) => {
+        // Another toast would replace the one about the file.
+        if (gone || !kept || unreadable) return;
+        if (ok) toast('Your other message was saved to Drafts.', { quiet: true });
+        else toast('Couldn’t save your other message to Drafts. You can reopen it from the bar at the top.', { kind: 'error', ms: 7000 });
+      });
     },
   };
   requestAnimationFrame(() => {
