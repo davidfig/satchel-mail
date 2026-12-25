@@ -284,6 +284,66 @@ describe('splitReply', () => {
     assert.doesNotMatch(f.note, /Bob/);
     assert.match(f.original, /Bob text.*Oldest/s);
   });
+  test('a header is a mail client’s in any of the styles they write', () => {
+    const lines = (from: string) => `${from} Bob<br>Sent: Mon<br>To: Me<br>Subject: x`;
+    for (const header of [
+      `<div id="mail-editor-reference-message-container"><div style="border-width:1pt medium medium;border-style:solid none none">${lines('From:')}</div></div>`,
+      `<div style="BORDER-TOP: #b5c4df 1pt solid">${lines('From:')}</div>`,
+      `<div style="background:#f5f5f5">${lines('From:')}</div>`,
+      `<hr><div>${lines('From:')}</div>`,
+      `<div>${lines('<b>From:</b>')}</div>`,
+      `<p><span style="font-weight:bold">From:</span>${lines('')}</p>`,
+      `<p><span style="font:bold 11pt Calibri">From:</span>${lines('')}</p>`,
+      `<div>-----Original Message-----</div><div>${lines('From:')}</div>`,
+      `<div>-----Original Message-----<br></div><br><div>${lines('From:')}</div>`,
+      `<hr><br><div>${lines('From:')}</div>`,
+      `<div>${'_'.repeat(32)}</div><div>${lines('From:')}</div>`,
+      `<div><div><hr></div>${lines('From:')}</div>`,
+      `<div style="border-width: 0px; border-top: 1px solid #ccc">${lines('From:')}</div>`,
+      `<div style="border-top: 1px solid rgb(0 0 0)">${lines('From:')}</div>`,
+      `<div><hr></div><div>${lines('From:')}</div>`,
+      `<div style="border-top:1px solid #ccc"><p>${lines('From:')}</p><p>${'Long. '.repeat(120)}</p></div>`,
+    ]) {
+      const html = `<div>Typed</div>${header}<div>Bob text</div>${gmail('', 'Oldest')}`;
+      const r = splitReply(html, 'RE: x')!;
+      assert.match(r.note, /Typed/);
+      assert.doesNotMatch(r.note, /Bob/, header);
+      assert.match(r.original, /Bob text.*Oldest/s);
+      assert.doesNotMatch(splitForward(html, 'FW: x')!.note, /Bob/);
+    }
+  });
+  test('a header in one element with its message and an older quote', () => {
+    for (const [style, from] of [['', '<b>From:</b>'], ['border-top: 1px solid #ccc', 'From:']]) {
+      const r = splitReply(`<div>Typed</div><div style="${style}">${from} Bob<br>Sent: x<br>Subject: y<br><br>Bob text<br>${gmail('', 'Oldest')}</div>`, 'RE: x')!;
+      assert.doesNotMatch(r.note, /Bob/);
+      assert.match(r.original, /Bob text.*Oldest/s);
+    }
+  });
+  test('hostile styles and rules above a header are not slow', () => {
+    const start = performance.now();
+    const header = (style: string) => `<div style="${style}">From: Bob<br>Sent: x<br>Subject: y</div>`;
+    for (const html of [header('font:'.repeat(20_000)), header('border'.repeat(20_000)), `<div>${'-'.repeat(100_000)}</div>${header('')}`]) splitReply(`<div>Hi</div>${html}${gmail('', 'Lunch?')}`, 'Re: x');
+    splitReply(`<div>Hi</div>${'<div>'.repeat(400)}${header('')}${gmail('', 'Lunch?')}${'<b></b>'.repeat(5000)}${'</div>'.repeat(400)}`, 'Re: x');
+    assert.ok(performance.now() - start < 1000);
+  });
+  test('what follows a header pasted into a reply was typed too', () => {
+    const pasted = '<div>This one bounced:</div><div>From: Ann<br>Date: Monday<br>Subject: Plan</div>';
+    const r = splitReply(`${pasted}${gmail('Can you resend it by noon?', 'Lunch?')}`, 'Re: x')!;
+    assert.match(r.note, /bounced.*From: Ann.*resend it by noon/s);
+    assert.match(r.original, /^<div class="gmail_quote">.*Lunch\?/s);
+    const styles = ['', 'font-weight:400;background-color:#fff;border:none', 'border: none', 'border: 0px solid', 'border: medium', 'border-radius: 4px', 'border-collapse: collapse', 'border-color: #000',
+      'background: none', 'background: transparent', 'background-color: white', 'background-color: #ffffff', 'background-color: rgb(255, 255, 255)', 'background-color: rgba(0, 0, 0, 0)', 'background-color: rgba(255, 255, 255, 1)', 'background-color: inherit',
+      'background: rgb(255, 255, 255) none repeat scroll 0% 0%', 'background-color: white !important', 'border-style: solid; border-width: 0px'];
+    for (const style of styles) {
+      const plain = `<div style="${style}">From: Ann<br>Date: Monday<br>Subject: Plan</div>`;
+      for (const html of [`<div>Hi</div>${plain}${gmail('Typed', 'Lunch?')}`, `<div>Hi</div><div>${plain}${gmail('Typed', 'Lunch?')}</div>`]) {
+        assert.match(splitReply(html, 'Re: x')!.note, /Hi.*Ann.*Typed/s, style);
+      }
+    }
+    const parts = messageParts(`${pasted}<div>Typed A</div><blockquote type="cite">Lunch?</blockquote><div>Typed B</div>`, 'Re: x');
+    const typed = parts.filter((p) => !p.quoted).map((p) => p.html).join('');
+    assert.match(typed, /bounced.*Typed A.*Typed B/s);
+  });
   test('an unmarked forward inside a reply is not taken for what was typed', () => {
     assert.equal(splitReply(`<div>Ja</div><div>Am Mo schrieb Bob:</div>${satchelForward('<div>FYI</div>', '<p>Newest</p><div id="divRplyFwdMsg">From: Al<br>Subject: B</div><div>Older</div>')}`, 'AW: Fwd: B'), null);
   });
@@ -303,11 +363,56 @@ describe('splitTextReply', () => {
     assert.equal(splitTextReply('Hi\n\nOn Mon, Bob wrote:\n> Lunch?\nYes\n> Where?'), null);
     assert.equal(splitTextReply('Hi\n> Lunch?\nYes'), null);
   });
-  test('a typed line starting with "On" is never taken for the attribution', () => {
-    for (const typed of ['Hi Bob,\n\nOn Tuesday I can come at noon.\n', 'Hi\n\nOn second thought, no.']) {
-      const r = splitTextReply(`${typed}\nBob Long wrote:\n> Lunch?`)!;
-      assert.equal(r.note, typed.trim());
-      assert.match(r.original, /^Bob Long wrote:/);
+  test('a typed line above the attribution stays', () => {
+    for (const typed of [
+      'Hi Bob,\n\nOn Tuesday I can come at noon.\n', 'Hi\n\nOn second thought, no.', 'Sure.\nOn 5 March I can come', 'Sure.\nOn 5 March works', 'On 3 March, no.',
+      'On 5 March', 'On 5 March at 9:00', 'On Tuesday 10:30 works', 'Sure.\nOn 5 March 2026 we fly at 9:00', 'On 3 Mar 2026 at 9:00 I can come', 'On 3/3/2026 at 10:00 PM I land',
+      'Hi Bob,\nOn 3/3/2026 at 10:00 there is a call.\nWe can talk then.', 'On 3/3/2026 at 10:00 sounds good.', 'On 3/3/2026 at 10:00 please.', 'On 3/3/2026 at 10:00? Yes!', 'On 3/3/2026 at 10:00. Thanks',
+      'Hi\nOn vacation until 2027\nCheers\nDavid', 'On 3/3/2026 at 10:00\nCheers\nDavid', 'On my way!',
+    ]) {
+      for (const from of ['Bob Long wrote:', 'Bob Long <bob@x.test> wrote:']) {
+        assert.deepEqual(splitTextReply(`${typed}\n${from}\n> Lunch?`), { note: typed.trim(), original: `${from}\n\nLunch?`, open: false });
+      }
+    }
+    // Only an address: the line above may be the rest of the attribution, but not without a full date.
+    for (const typed of ['Sure.\nOn second thought, no.', 'On Tuesday I can come', 'On my way!', 'On 5 March I can come', 'Sure.\nOn 3/3/2026 I can come.', 'On 5 March 2026 we fly at 9:00.', 'On 3/3/2026? Yes!', 'Sure.\nOn 5 March 2026.']) {
+      for (const from of ['bob@x.test wrote:', '<bob@x.test> wrote:']) assert.equal(splitTextReply(`${typed}\n${from}\n> Lunch?`)!.note, typed);
+    }
+    assert.equal(splitTextReply('On 12 May I am free\nOn Mon, 3 Mar 2026, Bob Smith\n<bob@x.test> wrote:\n> When?')!.note, 'On 12 May I am free');
+  });
+  test('a line that may have been typed stays, even one that looks like an attribution', () => {
+    for (const line of ['Look at what Carol wrote:', 'See what carol@x.test wrote:', 'bob smith wrote:', 'In 2026 you wrote:', 'On 3 Mar 2026 at 9:00 AM\nI disagree with what Bob wrote:', 'I agree with what Carol <carol@x.test> wrote:']) {
+      assert.deepEqual(splitTextReply(`I disagree.\n${line}\n> We ship Friday`), { note: `I disagree.\n${line}`, original: 'We ship Friday', open: false });
+    }
+  });
+  test('a very long line above the quote is not slow', () => {
+    const start = performance.now();
+    assert.ok(splitTextReply(`Hi\n${'@'.repeat(200_000)} x wrote:\n> q`));
+    assert.ok(performance.now() - start < 1000);
+  });
+  test('an attribution goes with the original, wherever a mail app wraps it', () => {
+    const at = 'On Mon, Mar 3, 2026 at 9:00 AM';
+    for (const from of [
+      ...['Alexandra Smith (she/her)', 'Friends of the Library', 'Bob Smith via the-list', 'will smith', 'Henry I', 'Acme Inc.', 'Bob Smith, Esq.', 'Bob Smith Ph.D.'].map((name) => `${at} ${name}\n<alex@x.test> wrote:`),
+      `${at} Bob Smith <\nbob@x.test> wrote:`,
+      `${at} Alexandra Smith (she/her) <alex@x.test>\nwrote:`,
+      `${at} Bartholomew\nMontgomery-Smith\n<bob@x.test> wrote:`,
+      `${at}\nBob Smith <bob@x.test> wrote:`,
+      'On Mon, 3 Mar 2026 at 09:00, Robert J.\nSmith <bob@x.test> wrote:',
+      'On 3 Mar 2026, at 9:00 a.m.\nBob Smith <bob@x.test> wrote:',
+      'On 3/3/26 9:00 AM, Émile Béla\nZoë wrote:',
+      'On 3/3/26, bob smith <bob.smith@a-long-company.test>\nwrote:',
+      'On 2026-03-03, bob smith\n<bob@x.test> wrote:',
+      'On Mon, 3rd Mar 2026, bob smith\n<bob@x.test> wrote:',
+      'On 03.03.26 um 9:00, bob smith\nwrote:',
+      'Bob Smith (she/her) wrote:',
+      'Mary Jane Smith wrote:',
+      'bob@x.test wrote:',
+      'Mary Jane Smith <mary@x.test> wrote:',
+      'In article <abc@x.test>, Bob Smith <bob@x.test> wrote:',
+      'Monday, March 3, 2026, 9:00:00 AM, you wrote:',
+    ]) {
+      assert.deepEqual(splitTextReply(`Yes.\n\n${from}\n> When?`), { note: 'Yes.', original: `${from}\n\nWhen?`, open: false });
     }
   });
   test('not without anything typed, or any quote', () => {

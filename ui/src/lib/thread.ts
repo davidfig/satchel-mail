@@ -82,10 +82,83 @@ function parse(html: string): Document {
   return new DOMParser().parseFromString(`<!doctype html><html><head></head><body>${html}</body></html>`, 'text/html');
 }
 
+const MARKED = '.gmail_quote, #appendonsend, #divRplyFwdMsg, .moz-cite-prefix, .yahoo_quoted, div[id^="yahoo_quoted"], blockquote[type="cite"]';
+
 /** The first thing a mail client marked as quoted history. */
 function quoteMarker(doc: Document): Element | null {
-  return firstOf(doc.querySelector('.gmail_quote, #appendonsend, #divRplyFwdMsg, .moz-cite-prefix, .yahoo_quoted, div[id^="yahoo_quoted"], blockquote[type="cite"]'), outlookHeader(doc));
+  if (!doc.querySelector(MARKED)) return outlookHeader(doc);
+  // A header pasted above the quote isn't where a reply ends: more was typed below it.
+  let pasted: Element | null = null;
+  let headers = 0;
+  let labels: Element[] | null = null;
+  for (const el of doc.body.querySelectorAll(`${MARKED}, div, p`)) {
+    if (el.matches(MARKED)) return el;
+    if (pasted?.contains(el) || !isOutlookHeader(el)) continue;
+    if (++headers > MAX_HEADERS) return doc.querySelector(MARKED);
+    if (isClientHeader(el, (labels ??= styledLabels(doc)))) return el;
+    // The header may still be one of the elements in it, if it holds more than that.
+    if (!el.querySelector(MARKED)) pasted = el;
+  }
+  return null;
 }
+
+/** More headers above a quote, or elements around one, than real mail has. Checking each takes a while. */
+const MAX_HEADERS = 20;
+/** Longer than any real one, so hostile mail can't make reading it slow. */
+const MAX_STYLE = 2000;
+const NO_SHADE = /^(|transparent|white|initial|inherit|unset|#fff(fff)?|rgba?\(255,255,255(,[\d.]+)?\)|rgba\(.*,0\))$/;
+const NO_WIDTH = /(^|\s)0(px|pt|in|em)?(\s|$)/;
+
+/** An element's bold, border line or shading, from its own style. */
+function look(el: Element): { bold: boolean; lined: boolean } {
+  const own = { bold: /^(B|STRONG)$/.test(el.tagName), lined: false };
+  let line = false;
+  let flat = false;
+  for (const rule of (el.getAttribute('style') ?? '').slice(0, MAX_STYLE).toLowerCase().split(';')) {
+    const colon = rule.indexOf(':');
+    const name = rule.slice(0, colon).trim();
+    const value = rule.slice(colon + 1).trim();
+    if (/^font(-weight)?$/.test(name)) own.bold ||= /\b(bold|bolder|[6-9]00)\b/.test(value);
+    else if (/^border(-(top|right|bottom|left))?(-style)?$/.test(name)) {
+      line ||= /\b(solid|double|dashed|dotted|groove|ridge|inset|outset)\b/.test(value) && !NO_WIDTH.test(value.replace(/\([^()]*\)/g, ''));
+      if (!name.endsWith('style')) flat = false;
+    }
+    else if (name === 'border-width') flat = value.split(/\s+/).every((w) => NO_WIDTH.test(w));
+    else if (/^background(-color)?$/.test(name)) own.lined ||= !NO_SHADE.test(value.replace(/!important|\b(none|repeat|scroll)\b|\b0%/g, '').replace(/\s/g, ''));
+  }
+  own.lined ||= line && !flat;
+  return own;
+}
+
+/** Bold, bordered or shaded elements that start a header, not what's under one, such as a quote. */
+function styledLabels(doc: Document): Element[] {
+  return [...doc.body.querySelectorAll('b, strong, [style]')].filter((e) => {
+    const { bold, lined } = look(e);
+    return (bold || lined) && /^\s*From\s*(:|$)/.test(e.textContent ?? '');
+  });
+}
+
+/** Whether a mail client wrote a header, not someone who pasted its text: its labels are bold,
+ *  it has a border or shading, or there's a line or "Original Message" above it. */
+function isClientHeader(el: Element, labels: Element[]): boolean {
+  const styled = labels.some((l) => el.contains(l));
+  const first = [...el.childNodes].find((n) => isRule(n) || !isBlank(n));
+  if (styled || (first && isRule(first))) return true;
+  let node = el;
+  for (let up = 0; up < 5; up++) {
+    let before = node.previousSibling;
+    while (before && isBlank(before) && !isRule(before)) before = before.previousSibling;
+    if (before) return isRule(before) || /(-{2,} ?Original Message ?-{2,}|_{10,})$/i.test((before.textContent ?? '').trimEnd().slice(-100));
+    // It starts the element it's in, whose line or shading is then its own.
+    const parent = node.parentElement;
+    if (!parent || parent.tagName === 'BODY') return false;
+    if (look(parent).lined) return true;
+    node = parent;
+  }
+  return false;
+}
+
+const isRule = (n: Node) => n.nodeType === 1 && ((n as Element).tagName === 'HR' || (isBlank(n) && !!(n as Element).querySelector('hr')));
 
 /** Whichever comes first in the document. One inside the other comes after it. */
 function firstOf(a: Element | null, b: Element | null): Element | null {
@@ -227,21 +300,50 @@ export function splitReply(html: string, subject = ''): Reply | null {
   return { note: note.html, original: original.html, open: !!original.answers };
 }
 
+/** Lines a wrapped attribution may take. */
+const MAX_ATTRIBUTION = 3;
+/** Longer than any real one, so hostile mail can't make the checks below slow. */
+const MAX_ATTRIBUTION_LENGTH = 1000;
+/** The end of an attribution whose name is on the line above: "<bob@x.test> wrote:". */
+const REST = /^\s*(<?[^\s<>]+@[^\s<>]+>?\s+)?wrote:\s*$/;
+const YEAR = /\b(19|20)\d\d\b|\d[/.-]\d{1,2}[/.-]\d\d/;
+const TIME = /\d[:.]\d\d|\d ?[ap]\.?m\b/i;
+/** What a date, a time and a name are made of. Any other lowercase word may be a sentence's. */
+const NAME_OR_DATE = /^(\p{Lu}[\p{L}\p{M}'’-]*(\.\p{Lu}\p{L}*)*|\p{Lu}\.|\d[\d:./-]*(st|nd|rd|th)?|at|[ap]\.?m\.?|[AP]\.M\.|van|von|der|de|del|della|di|da|du|la|bin|al)$/u;
+const isNameOrDate = (line: string) => line.replace(/\([^()]*\)/g, ' ').split(/[\s,]+/).filter(Boolean).every((w) => NAME_OR_DATE.test(w) && !/\d\.$/.test(w));
+
+/** Where the attribution just above a plain-text quote starts, or `end` without one. Only what's
+ *  clearly a mail client's is taken: a stray "On …, X wrote:" in the bubble beats hiding what was typed. */
+function attributionStart(lines: string[], end: number): number {
+  const last = lines[end - 1] ?? '';
+  if (last.length > MAX_ATTRIBUTION_LENGTH || !/\bwrote:\s*$/.test(last)) return isAttribution(last) ? end - 1 : end;
+  if (isAttribution(last)) return end - 1;
+  const name = last.replace(/\bwrote:\s*$/, '').replace(/^\s*In article </, '<').replace(/<[^\s<>]*>/g, ' ');
+  const clear = REST.test(last) || (YEAR.test(name) && TIME.test(name)) || (!/\d/.test(name) && isNameOrDate(name));
+  for (let n = 2; n <= MAX_ATTRIBUTION && n <= end && lines[end - n].trim(); n++) {
+    const above = lines.slice(end - n, end - 1);
+    const text = above.join(' ');
+    if (text.length > MAX_ATTRIBUTION_LENGTH) break;
+    if (!/^\s*On\s/.test(text)) continue;
+    // The line right above "<bob@x.test> wrote:" has the name. Anywhere else it takes a full date
+    // and time with nothing but a name after them.
+    const dated = YEAR.test(above[0]) && TIME.test(above[0]) && above.every(isNameOrDate);
+    if (REST.test(last) ? (n === 2 && YEAR.test(text) && (!/[.!?]\s*$/.test(text) || isNameOrDate(text.replace(/(\D)\.\s*$/, '$1')))) || dated : n === 2 && dated && clear) return end - n;
+    break;
+  }
+  return clear ? end - 1 : end;
+}
+
 /** The same for plain text. The original loses its ">". */
 export function splitTextReply(text: string): Reply | null {
   const lines = text.replace(/\r\n?/g, '\n').trimEnd().split('\n');
   const quote = lines.findIndex((l) => l.startsWith('>'));
   if (quote < 0 || lines.slice(quote).some((l) => l.trim() && !l.startsWith('>'))) return null;
-  // The attribution above it, which may take up to three lines.
+  // The attribution above it, which may take a few lines.
   let end = quote;
   while (end > 0 && !lines[end - 1].trim()) end--;
-  let start = quote;
-  for (let n = 1; start === quote && n <= 3 && n <= end && lines[end - n].trim(); n++) {
-    // One that goes on over the next line has a date in it; "On second thought, no." was typed.
-    const typed = n > 1 && (!/\d/.test(lines[end - n]) || /[.!?]\s*$/.test(lines[end - n]));
-    if (!typed && isAttribution(lines.slice(end - n, end).join(' '))) start = end - n;
-  }
-  if (start === quote && end && /\bwrote:\s*$/.test(lines[end - 1])) start = end - 1;
+  const from = attributionStart(lines, end);
+  const start = from < end ? from : quote;
   const note = lines.slice(0, start).join('\n').trim();
   if (!note) return null;
   const quoted = lines.slice(quote).map((l) => l.replace(/^> ?/, '')).join('\n').trim();
@@ -345,14 +447,15 @@ function takeStyles(doc: Document): string {
   }).join('');
 }
 
-/** Outlook's plain "From: … Sent: … To: … Subject:" header block. */
 function outlookHeader(doc: Document): Element | null {
-  for (const el of doc.body.querySelectorAll('div, p')) {
-    const t = (el.textContent ?? '').trim();
-    // No \b: lines are split by <br>, so textContent runs them together ("BobSubject:").
-    if (t.length < 600 && /^From:/.test(t) && /(Sent|Date):/.test(t) && /Subject:/.test(t)) return el;
-  }
-  return null;
+  return [...doc.body.querySelectorAll('div, p')].find(isOutlookHeader) ?? null;
+}
+
+/** Outlook's plain "From: … Sent: … To: … Subject:" header block. */
+function isOutlookHeader(el: Element): boolean {
+  const t = (el.textContent ?? '').trim();
+  // No \b: lines are split by <br>, so textContent runs them together ("BobSubject:").
+  return t.length < 600 && /^From:/.test(t) && /(Sent|Date):/.test(t) && /Subject:/.test(t);
 }
 
 /** Removes everything before `el` in document order. */
