@@ -24,7 +24,7 @@ pub(crate) fn without_position(style: &str) -> String {
             || (["margin", "margin-top"].contains(&prop.as_str()) || prop.starts_with("margin-block")) && (value.trim_start().starts_with('-') || value.contains(['(', '\\']))
     };
     let clean = without_comments(style);
-    let all = split(&clean, b';');
+    let all = split(&clean, b";");
     if !all.iter().any(&moves) {
         return clean;
     }
@@ -66,7 +66,7 @@ fn rules(css: &str, scope: &str, out: &mut String, depth: usize) {
         if body.contains(['<', '{', '}']) {
             continue;
         }
-        let selectors: Vec<String> = split(head, b',').into_iter().map(str::trim).filter(|s| !s.is_empty()).map(|s| within(s, scope)).collect();
+        let selectors: Vec<String> = split(head, b",").into_iter().map(str::trim).filter(|s| !s.is_empty()).map(|s| within(s, scope)).collect();
         out.push_str(&selectors.join(","));
         out.push('{');
         out.push_str(without_position(body).trim());
@@ -102,7 +102,7 @@ fn without_comments(css: &str) -> String {
 }
 
 /// The first of `any` outside strings, brackets and escapes.
-fn find(s: &str, any: &[u8]) -> Option<usize> {
+pub(crate) fn find(s: &str, any: &[u8]) -> Option<usize> {
     let mut depth = 0usize;
     let mut quote = None;
     let mut escaped = false;
@@ -129,7 +129,7 @@ fn find(s: &str, any: &[u8]) -> Option<usize> {
 }
 
 /// Where the block that starts at `s` closes, or its end.
-fn closing(s: &str) -> usize {
+pub(crate) fn closing(s: &str) -> usize {
     let (mut at, mut depth) = (0, 0usize);
     while let Some(i) = find(&s[at..], b"{}").map(|i| at + i) {
         if s.as_bytes()[i] == b'{' {
@@ -144,10 +144,11 @@ fn closing(s: &str) -> usize {
     s.len()
 }
 
-fn split(s: &str, by: u8) -> Vec<&str> {
+/// The pieces between any of `by`, outside strings, brackets and escapes.
+pub(crate) fn split<'a>(s: &'a str, by: &[u8]) -> Vec<&'a str> {
     let mut out = vec![];
     let mut rest = s;
-    while let Some(i) = find(rest, &[by]) {
+    while let Some(i) = find(rest, by) {
         out.push(&rest[..i]);
         rest = &rest[i + 1..];
     }

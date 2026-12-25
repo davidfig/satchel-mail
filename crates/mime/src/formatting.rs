@@ -10,6 +10,7 @@ use html5ever::tokenizer::{BufferQueue, Tag, TagKind, Token, TokenSink, TokenSin
 
 use crate::html::{MAX_HTML_BYTES, sanitize};
 use crate::original::with_pictures;
+use crate::styles::{Elements, on_screen};
 use crate::{Picture, parse};
 
 /// A message as a draft to edit: see [`editable_draft`].
@@ -72,8 +73,8 @@ fn editable(html: &str) -> bool {
 }
 
 /// Whether turning this HTML into plain text loses something the writer
-/// would notice: bold, lists, tables, pictures, named links. Unknown
-/// elements count, so it errs towards asking.
+/// would notice: bold, lists, tables, pictures, named links, and what style
+/// blocks do (0098). Unknown elements count, so it errs towards asking.
 pub fn has_formatting(html: &str) -> bool {
     read(html, false)
 }
@@ -85,7 +86,8 @@ fn read(html: &str, rich: bool) -> bool {
     let tok = Tokenizer::new(Sink { rich, ..Default::default() }, TokenizerOpts::default());
     let _ = tok.feed(&input);
     tok.end();
-    tok.sink.found.get()
+    let sink = &tok.sink;
+    sink.found.get() || sink.styles.borrow().iter().any(|css| sink.elements.borrow().styled_by(css, &|d| styled(d, false, false)))
 }
 
 #[derive(Default)]
@@ -94,6 +96,10 @@ struct Sink {
     found: Cell<bool>,
     /// The open link's address and its text so far.
     link: RefCell<Option<(String, String)>>,
+    /// The style blocks, and what they may apply to.
+    styles: RefCell<Vec<String>>,
+    elements: RefCell<Elements>,
+    in_style: Cell<bool>,
 }
 
 impl TokenSink for Sink {
@@ -102,6 +108,11 @@ impl TokenSink for Sink {
     fn process_token(&self, token: Token, _line: u64) -> TokenSinkResult<()> {
         match token {
             Token::TagToken(tag) => return self.tag(&tag),
+            Token::CharacterTokens(s) if self.in_style.get() => {
+                if let Some(css) = self.styles.borrow_mut().last_mut() {
+                    css.push_str(&s);
+                }
+            }
             Token::CharacterTokens(s) => {
                 if let Some((_, text)) = self.link.borrow_mut().as_mut() {
                     text.push_str(&s);
@@ -117,6 +128,7 @@ impl Sink {
     fn tag(&self, t: &Tag) -> TokenSinkResult<()> {
         let name = &*t.name;
         if t.kind == TagKind::EndTag {
+            self.in_style.set(self.in_style.get() && name != "style");
             if name == "a"
                 && let Some((href, text)) = self.link.take()
                 && !self.rich
@@ -130,10 +142,18 @@ impl Sink {
         let attr = |n: &str| t.attrs.iter().find(|a| &*a.name.local == n).map(|a| &*a.value);
         let aligned = attr("align").is_some_and(|a| !a.trim().eq_ignore_ascii_case("left"));
         let known = KEPT.contains(&name) || (self.rich && EDITED.contains(&name));
-        // What a style block does isn't read, so it may be anything.
+        // The editor ignores style blocks, even where they undo what it shows.
         let unread = self.rich && (name == "style" || (name == "a" && attr("href").is_some_and(|h| !followed(h))));
         if !known || aligned || unread || attr("style").is_some_and(|s| styled(s, self.rich, name == "blockquote")) {
             self.found.set(true);
+        }
+        // One thing found is enough.
+        if !self.found.get() {
+            self.elements.borrow_mut().add(name, t.attrs.iter().map(|a| (&*a.name.local, &*a.value)));
+            if name == "style" && attr("media").is_none_or(on_screen) {
+                self.styles.borrow_mut().push(String::new());
+                self.in_style.set(true);
+            }
         }
         match name {
             "a" => {
@@ -252,6 +272,8 @@ mod tests {
         }
         // Anything else would be lost, and then so is all of it.
         for html in [
+            "<style>.b{font-weight:bold}</style><span class=b>x</span><img src=\"cid:logo\">",
+            "<style>.b{font-weight:bold}</style><span class=b>x</span>",
             "<table><tr><td><b>1</b></td></tr></table><img src=\"cid:logo\">",
             "<b>x</b><u>y</u>",
             "<b>x</b> <img src=\"cid:logo\"><img src=\"cid:other\">",

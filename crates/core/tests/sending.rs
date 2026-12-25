@@ -87,9 +87,11 @@ async fn a_draft_with_formatting_says_opening_it_loses_some() {
     deliver(&fake, "plain", raw("plain", "<div dir=\"ltr\">See you at five</div>"), "INBOX");
     deliver(&fake, "bold", raw("bold", "<div dir=\"ltr\">See you at <b>five</b></div>"), "INBOX");
     deliver(&fake, "red", raw("red", "<div dir=\"ltr\">See you at <font color=\"red\">five</font></div>"), "INBOX");
+    deliver(&fake, "class", raw("class", "<style>.b{font-weight:bold}</style><div>See you at <span class=\"b\">five</span></div>"), "INBOX");
+    deliver(&fake, "reset", raw("reset", "<style>p{margin:0} .b{font-weight:bold}</style><p>See you at five</p>"), "INBOX");
     engine.handle(&Caller::User, Command::SyncNow { account_id: Some(account.clone()) }).await.unwrap();
-    wait_for(|| engine.store().message_id_by_remote(&account, "red").unwrap().is_some()).await;
-    for (rid, loses) in [("plain", false), ("bold", false), ("red", true)] {
+    wait_for(|| engine.store().message_id_by_remote(&account, "reset").unwrap().is_some()).await;
+    for (rid, loses) in [("plain", false), ("bold", false), ("red", true), ("class", true), ("reset", false)] {
         let message_id = engine.store().message_id_by_remote(&account, rid).unwrap().unwrap();
         let d: EditableDraft = serde_json::from_value(engine.handle(&Caller::User, Command::EditDraft { message_id }).await.unwrap()).unwrap();
         assert_eq!(d.loses_formatting, loses, "{rid}");

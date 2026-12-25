@@ -26,6 +26,7 @@ mod pictures;
 mod rebuild;
 mod safety;
 mod slim;
+mod styles;
 #[cfg(test)]
 mod tests;
 mod text;

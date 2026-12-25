@@ -39,7 +39,7 @@ pub struct QuotedPicture {
 }
 
 /// Whether passing this HTML on as plain text would lose something. Counts
-/// any style block, as what it does isn't read (see `has_formatting`).
+/// any style block: a quote keeps more of its look than a draft does.
 pub fn needs_html(html: &str) -> bool {
     has_formatting(html) || html.to_ascii_lowercase().contains("<style")
 }
