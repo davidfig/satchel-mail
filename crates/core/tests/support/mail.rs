@@ -47,6 +47,18 @@ pub struct Fake {
     pub sent: Mutex<Vec<Vec<u8>>>,
     /// Raw drafts saved to the server.
     pub drafts: Mutex<Vec<Vec<u8>>>,
+    /// What is in the server's Drafts now, by remote id.
+    pub server_drafts: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    /// Have syncs bring the server's drafts down.
+    pub sync_drafts: std::sync::atomic::AtomicBool,
+    /// Keep a draft upload in flight: the server has it, its answer hasn't come.
+    pub hold_draft_replies: std::sync::atomic::AtomicBool,
+    /// Drop the connection on the next draft upload, once the server has it.
+    pub lose_draft_reply: std::sync::atomic::AtomicBool,
+    /// Refuse to delete drafts, for good.
+    pub refuse_draft_deletes: std::sync::atomic::AtomicBool,
+    /// Keep draft deletes from reaching the server; `applied` shows they started.
+    pub hold_draft_deletes: std::sync::atomic::AtomicBool,
     /// Each send's envelope sender, whether it was a send-as address, and the
     /// SMTP server it was routed through (0072).
     pub routes: Mutex<Vec<(String, bool, Option<SmtpRelay>)>>,
@@ -96,6 +108,7 @@ impl MailProvider for Fake {
         ctx.set_mailboxes(&[
             RemoteMailbox { remote_id: "INBOX".into(), name: "Inbox".into(), path: "INBOX".into(), role: MailboxRole::Inbox, is_label: false },
             RemoteMailbox { remote_id: "Archive".into(), name: "Archive".into(), path: "Archive".into(), role: MailboxRole::Archive, is_label: false },
+            RemoteMailbox { remote_id: "Drafts".into(), name: "Drafts".into(), path: "Drafts".into(), role: MailboxRole::Drafts, is_label: false },
             RemoteMailbox { remote_id: "Sent".into(), name: "Sent".into(), path: "Sent".into(), role: MailboxRole::Sent, is_label: false },
             RemoteMailbox { remote_id: "Junk".into(), name: "Junk".into(), path: "Junk".into(), role: MailboxRole::Junk, is_label: false },
             RemoteMailbox { remote_id: "Trash".into(), name: "Trash".into(), path: "Trash".into(), role: MailboxRole::Trash, is_label: false },
@@ -113,6 +126,12 @@ impl MailProvider for Fake {
         for (rid, raw, mb) in incoming {
             self.originals.lock().unwrap().insert(rid.clone(), raw.clone());
             ctx.put_raw_message(&rid, None, &raw, Flags::default(), &[(mb, None)], None)?;
+        }
+        if self.sync_drafts.load(std::sync::atomic::Ordering::Relaxed) {
+            let drafts = self.server_drafts.lock().unwrap().clone();
+            for (rid, raw) in drafts {
+                ctx.put_raw_message(&rid, None, &raw, Flags { draft: true, seen: true, ..Default::default() }, &[("Drafts".into(), None)], None)?;
+            }
         }
         if ctx.message_by_remote("r1")?.is_none() {
             let f = Flags::default();
@@ -149,8 +168,35 @@ impl MailProvider for Fake {
             ResolvedOp::DeleteMailbox { .. } => "mailbox_delete",
         };
         self.applied.lock().unwrap().push(name.into());
-        if let ResolvedOp::SaveDraft { raw, .. } = op {
-            self.drafts.lock().unwrap().push(raw.clone());
+        let mut out = ApplyOutcome::default();
+        if let ResolvedOp::SaveDraft { raw, replaces, .. } = op {
+            let rid = {
+                let mut all = self.drafts.lock().unwrap();
+                let mut now = self.server_drafts.lock().unwrap();
+                all.push(raw.clone());
+                let rid = format!("draft-{}", all.len());
+                now.insert(rid.clone(), raw.clone());
+                if self.lose_draft_reply.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    return Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into());
+                }
+                if let Some(old) = replaces {
+                    now.remove(&old.remote_id);
+                }
+                rid
+            };
+            while self.hold_draft_replies.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            out.stored_remote_id = Some(rid);
+        }
+        if let ResolvedOp::DeleteDraft { .. } = op {
+            anyhow::ensure!(!self.refuse_draft_deletes.load(std::sync::atomic::Ordering::Relaxed), "permission denied");
+            while self.hold_draft_deletes.load(std::sync::atomic::Ordering::Relaxed) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        if let ResolvedOp::DeleteDraft { message } | ResolvedOp::Send { replaces_draft: Some(message), .. } = op {
+            self.server_drafts.lock().unwrap().remove(&message.remote_id);
         }
         if let ResolvedOp::Send { raw, from, send_as, smtp, .. } = op {
             self.sent.lock().unwrap().push(raw.clone());
@@ -159,7 +205,6 @@ impl MailProvider for Fake {
                 return Err(MaybeSent(anyhow::anyhow!("connection reset")).into());
             }
         }
-        let mut out = ApplyOutcome::default();
         let mut folders = self.folders.lock().unwrap();
         match op {
             ResolvedOp::Move { messages, to_remote_mailbox } => {

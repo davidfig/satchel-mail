@@ -13,7 +13,7 @@ use tracing::{info, warn};
 
 use crate::engine::Engine;
 use crate::error::is_transient;
-use crate::provider::{CalendarOp, ContactOp, Providers, ResolvedOp, SyncCtx};
+use crate::provider::{CalendarOp, ContactOp, MailProvider, Providers, ResolvedOp, SyncCtx};
 use crate::store::{LocalChange, MessageRef, OpRow};
 
 const MAX_ATTEMPTS: u32 = 8;

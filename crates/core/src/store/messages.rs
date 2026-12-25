@@ -179,6 +179,9 @@ impl Store {
                     tx.execute("DELETE FROM messages WHERE id=?", [id])?;
                 }
             }
+            LocalChange::DiscardDraft(id) => {
+                tx.execute("DELETE FROM drafts WHERE id=?", [id])?;
+            }
         }
         Ok(threads)
     }

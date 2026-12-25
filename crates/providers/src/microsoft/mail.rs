@@ -184,6 +184,24 @@ impl GraphMailProvider {
             Err(e) => Err(e),
         }
     }
+
+    /// Delete a server draft, if it still is one. Ids are immutable here, so
+    /// a draft sent from another client keeps its id in Sent and must not be
+    /// deleted as "the old draft".
+    async fn delete_draft(&self, id: &str) -> Result<()> {
+        let found = self.get(&format!("{ME}/messages/{}?$select=isDraft", crate::net::enc(id)), "check draft").await;
+        if still_draft(found)? { self.delete(id).await } else { Ok(()) }
+    }
+}
+
+/// Whether a looked-up message is a draft. One that's gone isn't; a failed
+/// lookup is an error, not a yes.
+fn still_draft(found: Result<Value>) -> Result<bool> {
+    match found {
+        Ok(m) => Ok(m["isDraft"] == true),
+        Err(e) if e.to_string().contains("HTTP 404") => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 
 #[async_trait]
@@ -294,10 +312,10 @@ impl MailProvider for GraphMailProvider {
                 let v = self.mime_upload(&format!("{ME}/messages"), raw, "create draft").await?;
                 out.stored_remote_id = v["id"].as_str().map(String::from);
                 if let Some(old) = replaces {
-                    let _ = self.delete(&old.remote_id).await;
+                    let _ = self.delete_draft(&old.remote_id).await;
                 }
             }
-            ResolvedOp::DeleteDraft { message } => self.delete(&message.remote_id).await?,
+            ResolvedOp::DeleteDraft { message } => self.delete_draft(&message.remote_id).await?,
             ResolvedOp::CreateMailbox { name, parent, .. } => {
                 let url = match parent {
                     Some(p) => format!("{ME}/mailFolders/{}/childFolders", crate::net::enc(p)),
@@ -333,7 +351,7 @@ impl MailProvider for GraphMailProvider {
                 }
                 self.mime_upload(&format!("{ME}/sendMail"), raw, "send").await.map_err(crate::net::send_error)?;
                 if let Some(d) = replaces_draft {
-                    let _ = self.delete(&d.remote_id).await;
+                    let _ = self.delete_draft(&d.remote_id).await;
                 }
             }
         }
@@ -354,5 +372,15 @@ mod tests {
         assert_eq!(r.message_id_hdr.as_deref(), Some("x@y"));
         assert!(!r.flags.seen && r.flags.flagged);
         assert_eq!(r.to[0].email, "a@x.test");
+    }
+
+    #[test]
+    fn only_a_message_that_is_still_a_draft_is_deleted_as_one() {
+        let failed = |status| still_draft(Err(crate::net::http_error(status, "", "check draft")));
+        assert!(still_draft(Ok(json!({ "id": "AAMk", "isDraft": true }))).unwrap());
+        assert!(!still_draft(Ok(json!({ "id": "AAMk", "isDraft": false }))).unwrap(), "sent from another app");
+        assert!(!still_draft(Ok(json!({ "id": "AAMk" }))).unwrap());
+        assert!(!failed(reqwest::StatusCode::NOT_FOUND).unwrap(), "already gone");
+        assert!(failed(reqwest::StatusCode::SERVICE_UNAVAILABLE).is_err(), "can't tell");
     }
 }

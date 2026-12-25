@@ -53,6 +53,10 @@ impl Engine {
                 // The previous server copy (if any) is replaced, not duplicated.
                 let replaces = self.server_draft_ref(ctx, draft_id)?;
                 let drafts_mb = self.store.mailbox_by_role(&ctx.account.id, MailboxRole::Drafts)?.and_then(|m| self.store.mailbox_remote_id(&m.id).ok().flatten());
+                // If the answer never comes (dropped connection, quit), the
+                // server may hold a copy whose id we don't know.
+                let message_id = crate::mail::drafts::header_values(&raw, "Message-ID").into_iter().next().context("draft without a Message-ID")?;
+                self.store.draft_upload_started(&ctx.account.id, &message_id, draft_id)?;
                 let out = mail.apply(ctx, &ResolvedOp::SaveDraft { raw, replaces: replaces.clone(), drafts_remote_mailbox: drafts_mb }).await?;
                 if let Some(old) = replaces.filter(|r| !r.id.is_empty()) {
                     self.store.delete_message(&old.id)?;
@@ -60,25 +64,32 @@ impl Engine {
                 if let Some(rid) = out.stored_remote_id {
                     // The new copy shows up on next sync; remember its remote id.
                     self.store.set_cursor(&ctx.account.id, &format!("draft:{draft_id}"), &rid)?;
+                    self.store.forget_draft_upload(&ctx.account.id, &message_id)?;
                 }
                 ctx.messages_changed();
                 return Ok(());
             }
             "delete_draft" => {
-                let rid: Option<String> = p.get("remote_id").and_then(Value::as_str).map(String::from);
-                let refs = self.refs_from(p, "refs")?;
-                let msg = match (refs.into_iter().next(), rid) {
-                    (Some(r), _) => r,
-                    (None, Some(rid)) => match self.store.message_id_by_remote(&ctx.account.id, &rid)?.and_then(|id| self.store.message_ref(&id).ok().flatten()) {
-                        Some(r) => r,
-                        None => return Ok(()),
-                    },
-                    _ => return Ok(()),
+                let draft_id = p.get("draft_id").and_then(Value::as_str);
+                // Ops from 0.1.35 or before name the copy, and carry no time.
+                let rid = p.get("remote_id").and_then(Value::as_str);
+                let discarded_at = p.get("at").and_then(Value::as_i64).unwrap_or(0);
+                if let Some(d) = draft_id
+                    && self.store.get_draft(d)?.is_some()
+                {
+                    // Saved again since (this may be a retry): it's wanted.
+                    return Ok(());
+                }
+                let msg = match (draft_id, rid) {
+                    (Some(d), _) => self.server_draft_ref(ctx, d)?,
+                    (None, Some(rid)) => Some(self.remote_draft_ref(ctx, rid)?),
+                    (None, None) => None,
                 };
-                mail.apply(ctx, &ResolvedOp::DeleteDraft { message: msg.clone() }).await?;
-                self.store.delete_message(&msg.id)?;
-                // Nothing else will tell the list or the Drafts count it's gone.
-                ctx.messages_changed();
+                let Some(msg) = msg else { return Ok(()) };
+                self.delete_server_draft(ctx, mail.as_ref(), &msg, discarded_at).await?;
+                if let Some(d) = draft_id {
+                    self.store.delete_cursor(&ctx.account.id, &format!("draft:{d}"))?;
+                }
                 return Ok(());
             }
             "send" => {
@@ -163,14 +174,24 @@ impl Engine {
     }
     /// The server copy of a local draft, even if it hasn't synced down yet.
     pub(crate) fn server_draft_ref(&self, ctx: &SyncCtx, draft_id: &str) -> Result<Option<MessageRef>> {
-        let Some(rid) = self.store.cursor(&ctx.account.id, &format!("draft:{draft_id}"))? else { return Ok(None) };
-        if let Some(r) = self.store.message_id_by_remote(&ctx.account.id, &rid)?.and_then(|id| self.store.message_ref(&id).ok().flatten()) {
-            return Ok(Some(r));
+        match self.store.cursor(&ctx.account.id, &format!("draft:{draft_id}"))? {
+            Some(rid) => Ok(Some(self.remote_draft_ref(ctx, &rid)?)),
+            None => Ok(None),
         }
-        Ok(Some(MessageRef {
+    }
+
+    /// A server draft by its remote id. Its local id is empty if it hasn't
+    /// synced down yet.
+    fn remote_draft_ref(&self, ctx: &SyncCtx, rid: &str) -> Result<MessageRef> {
+        if let Some(id) = self.store.message_id_by_remote(&ctx.account.id, rid)?
+            && let Some(r) = self.store.message_ref(&id)?
+        {
+            return Ok(r);
+        }
+        Ok(MessageRef {
             id: String::new(),
             account_id: ctx.account.id.clone(),
-            remote_id: rid,
+            remote_id: rid.to_string(),
             remote_thread_id: None,
             message_id_hdr: None,
             mailboxes: vec![],
@@ -178,7 +199,53 @@ impl Engine {
             blob_hash: None,
             size: 0,
             version: 0,
-        }))
+        })
+    }
+
+    /// Delete a server copy of a draft, unless a draft opened from it since
+    /// `since` (ms) means the user wants it after all (0099). Older ones don't
+    /// count: opening a server draft and closing it again leaves one behind.
+    async fn delete_server_draft(&self, ctx: &SyncCtx, mail: &dyn MailProvider, copy: &MessageRef, since: i64) -> Result<()> {
+        let account = &ctx.account.id;
+        if !self.store.drafts_of_copy(account, &copy.remote_id, since)?.is_empty() {
+            return Ok(());
+        }
+        mail.apply(ctx, &ResolvedOp::DeleteDraft { message: copy.clone() }).await?;
+        if !copy.id.is_empty() {
+            self.store.delete_message(&copy.id)?;
+        }
+        // Opened while it was being deleted: put it back.
+        for draft_id in self.store.drafts_of_copy(account, &copy.remote_id, since)? {
+            self.enqueue(account, "save_draft", json!({ "draft_id": draft_id }), "user")?;
+        }
+        // Nothing else will tell the list or the Drafts count it's gone.
+        ctx.messages_changed();
+        Ok(())
+    }
+
+    /// Delete server copies whose upload was never confirmed and whose draft
+    /// has since been deleted or sent. Runs after a sync, which is what shows
+    /// that such a copy exists. Each is judged once, when it first shows up;
+    /// any sign that the user wants it leaves it for good (0099).
+    pub(crate) async fn delete_leftover_drafts(&self, ctx: &SyncCtx, mail: &dyn MailProvider) -> Result<()> {
+        // By then the copy would have turned up.
+        const GIVE_UP_AFTER_MS: i64 = 7 * 86_400_000;
+        let account = &ctx.account.id;
+        for noted in self.store.uploads_without_draft(account)? {
+            // Again, as the one before it took a moment to delete.
+            let Some(u) = self.store.uploads_without_draft(account)?.into_iter().find(|u| u.message_id_hdr == noted.message_id_hdr) else { continue };
+            let mut settled = u.arrived;
+            if let Some(rid) = &u.unwanted
+                && let Err(e) = self.delete_server_draft(ctx, mail, &self.remote_draft_ref(ctx, rid)?, 0).await
+            {
+                warn!(account = %ctx.account.email, "couldn't delete a leftover copy of a draft: {e:#}");
+                settled = false;
+            }
+            if settled || u.started_at < chrono::Utc::now().timestamp_millis() - GIVE_UP_AFTER_MS {
+                self.store.forget_draft_upload(account, &u.message_id_hdr)?;
+            }
+        }
+        Ok(())
     }
 
     /// Build RFC 822 bytes for a draft.

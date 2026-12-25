@@ -10,7 +10,7 @@ use crate::engine::{Engine, Mode};
 use crate::error::{forbidden, invalid, not_found};
 use crate::mail::original::quoted_text;
 use crate::mail::send_as;
-use crate::store::new_id;
+use crate::store::{LocalChange, new_id};
 
 impl Engine {
     pub(crate) async fn compose_reply(&self, message_id: &str, mode: ReplyMode, include_original: bool) -> Result<Draft> {
@@ -130,20 +130,23 @@ impl Engine {
             attachments,
             ..Default::default()
         };
-        let id = self.store.save_draft(&draft)?;
         // Saving or sending it replaces this server copy rather than adding one.
-        self.store.set_cursor(&account, &format!("draft:{id}"), &m.remote_id)?;
+        let id = self.store.save_draft_of_copy(&draft, &m.remote_id)?;
+        if self.mode == Mode::Full && self.store.message_row(message_id)?.is_none() {
+            // The copy was deleted while it was being opened: put it back.
+            self.enqueue(&account, "save_draft", json!({ "draft_id": id }), "user")?;
+        }
         let draft = self.store.get_draft(&id)?.map(|(d, _)| d).unwrap_or(draft);
         Ok(EditableDraft { draft, loses_formatting: plain.loses_formatting })
     }
 
     pub(crate) fn delete_draft(&self, id: &str) -> Result<()> {
         let Some((d, _)) = self.store.get_draft(id)? else { return Ok(()) };
-        self.store.delete_draft(id)?;
-        if let Some(rid) = self.store.cursor(&d.account_id, &format!("draft:{id}"))? {
-            self.enqueue(&d.account_id, "delete_draft", json!({ "remote_id": rid }), "user")?;
-            self.store.delete_cursor(&d.account_id, &format!("draft:{id}"))?;
-        }
+        // Which server copy to delete is settled when the op runs: a save
+        // ahead of it in the queue may still be uploading one (0099). In one
+        // commit with the draft going, as the op does nothing while it exists.
+        let payload = json!({ "draft_id": id, "at": chrono::Utc::now().timestamp_millis() });
+        self.enqueue_change(&d.account_id, "delete_draft", payload, "user", LocalChange::DiscardDraft(id))?;
         Ok(())
     }
 

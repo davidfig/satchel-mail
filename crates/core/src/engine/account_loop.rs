@@ -76,6 +76,11 @@ impl Engine {
             let gate = engine.gate(&account_id);
             if let Some(mail) = &providers.mail {
                 result = priority::in_background(gate.clone(), mail.sync(&ctx)).await;
+                if result.is_ok()
+                    && let Err(e) = engine.delete_leftover_drafts(&ctx, mail.as_ref()).await
+                {
+                    warn!(account = %ctx.account.email, "leftover draft copies: {e:#}");
+                }
                 engine.run_due_ops(&ctx, &providers).await;
                 if result.is_ok() {
                     // The newest mail is in, so the account counts as synced

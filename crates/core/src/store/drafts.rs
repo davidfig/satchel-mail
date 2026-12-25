@@ -2,7 +2,83 @@
 
 use super::*;
 
+/// Cursor key prefix for a draft upload the server hasn't confirmed, followed
+/// by the uploaded copy's Message-ID.
+const UPLOAD: &str = "draft-upload:";
+
+/// An unconfirmed upload whose draft is gone.
+pub struct LeftoverUpload {
+    pub message_id_hdr: String,
+    pub started_at: i64,
+    /// A sync has brought the copy down, so what to do with it can be decided.
+    pub arrived: bool,
+    /// The copy, if nothing suggests the user still wants it.
+    pub unwanted: Option<String>,
+}
+
 impl Store {
+    /// Note that a copy of a draft is on its way to the server, until
+    /// [`Store::forget_draft_upload`].
+    pub fn draft_upload_started(&self, account_id: &str, message_id_hdr: &str, draft_id: &str) -> Result<()> {
+        self.set_cursor(account_id, &format!("{UPLOAD}{message_id_hdr}"), &serde_json::json!({ "draft_id": draft_id, "at": now_ms() }).to_string())
+    }
+
+    pub fn forget_draft_upload(&self, account_id: &str, message_id_hdr: &str) -> Result<()> {
+        self.delete_cursor(account_id, &format!("{UPLOAD}{message_id_hdr}"))
+    }
+
+    /// The account's unconfirmed uploads whose draft was deleted or sent. A
+    /// copy is recognized by the Message-ID made for that one upload. It's
+    /// unwanted only while it's a draft, in Drafts and nowhere else (one
+    /// filed in another folder was put there on purpose), and no draft was
+    /// opened from it.
+    pub fn uploads_without_draft(&self, account_id: &str) -> Result<Vec<LeftoverUpload>> {
+        self.r(|c| {
+            let mut s = c.prepare(
+                "SELECT u.mid, u.at, EXISTS (SELECT 1 FROM messages m WHERE m.account_id=?1 AND m.message_id_hdr=u.mid),
+                   (SELECT m.remote_id FROM messages m WHERE m.account_id=?1 AND m.message_id_hdr=u.mid AND m.draft=1
+                      AND EXISTS (SELECT 1 FROM message_mailboxes mm WHERE mm.message_id=m.id
+                                  AND mm.mailbox_id=(SELECT id FROM mailboxes WHERE account_id=?1 AND role='drafts' ORDER BY length(path) LIMIT 1))
+                      AND NOT EXISTS (SELECT 1 FROM message_mailboxes mm JOIN mailboxes mb ON mb.id=mm.mailbox_id WHERE mm.message_id=m.id
+                                      AND mb.role<>'all' AND mb.id<>(SELECT id FROM mailboxes WHERE account_id=?1 AND role='drafts' ORDER BY length(path) LIMIT 1))
+                      AND NOT EXISTS (SELECT 1 FROM sync_cursors k JOIN drafts d ON k.key='draft:'||d.id WHERE k.account_id=?1 AND k.value=m.remote_id)
+                    LIMIT 1)
+                 FROM (SELECT substr(key, length(?2)+1) AS mid, json_extract(value, '$.at') AS at, json_extract(value, '$.draft_id') AS draft_id
+                       FROM sync_cursors WHERE account_id=?1 AND substr(key, 1, length(?2))=?2) u
+                 WHERE NOT EXISTS (SELECT 1 FROM drafts d WHERE d.id=u.draft_id)",
+            )?;
+            let rows = s
+                .query_map([account_id, UPLOAD], |r| Ok(LeftoverUpload { message_id_hdr: r.get(0)?, started_at: r.get(1)?, arrived: r.get(2)?, unwanted: r.get(3)? }))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Local drafts tied to this server copy, opened or saved since `since` (ms).
+    pub fn drafts_of_copy(&self, account_id: &str, remote_id: &str, since: i64) -> Result<Vec<String>> {
+        self.r(|c| {
+            let mut s = c.prepare("SELECT d.id FROM sync_cursors k JOIN drafts d ON k.key='draft:'||d.id WHERE k.account_id=? AND k.value=? AND d.updated_at>=?")?;
+            let rows = s.query_map(params![account_id, remote_id, since], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+    }
+
+    /// Save a new local draft opened from a server copy, tied to that copy in
+    /// the same commit, so deleting the copy can't miss that it's in use.
+    pub fn save_draft_of_copy(&self, d: &Draft, remote_id: &str) -> Result<String> {
+        let id = new_id();
+        let mut d = d.clone();
+        d.id = Some(id.clone());
+        self.w(|c| {
+            let tx = c.transaction()?;
+            tx.execute("INSERT INTO drafts (id, account_id, draft_json, updated_at) VALUES (?,?,?,?)", params![id, d.account_id, to_json(&d), now_ms()])?;
+            tx.execute("INSERT INTO sync_cursors (account_id, key, value) VALUES (?,?,?)", params![d.account_id, format!("draft:{id}"), remote_id])?;
+            tx.commit()?;
+            Ok(())
+        })?;
+        Ok(id)
+    }
+
     pub fn save_draft(&self, d: &Draft) -> Result<String> {
         let id = d.id.clone().unwrap_or_else(new_id);
         let mut d = d.clone();

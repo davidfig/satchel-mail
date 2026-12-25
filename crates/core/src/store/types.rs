@@ -221,4 +221,6 @@ pub enum LocalChange<'a> {
     /// (message, its flags now).
     Flags(&'a [(String, Flags)]),
     Delete(&'a [String]),
+    /// The local draft with this id goes.
+    DiscardDraft(&'a str),
 }
