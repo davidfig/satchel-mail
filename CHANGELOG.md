@@ -11,6 +11,16 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.36 (2026-12-25)
+
+- Opening a draft that's still counting down to send now stops the send, so your newer text is never replaced by the older version. If the draft was changed in another window, Satchel doesn't send it, and keeps both versions.
+- If a message can't be saved, a bar at the top now lets you reopen it, and stays until you do. Before, sending another message could make it disappear.
+- Discarding a draft now removes it from your mail server too, even if it was still uploading.
+- Pressing Tab in To, Cc or Bcc fills in the suggested address, and there's no longer a comma after the last one. You can also add someone before an address that's already there.
+- Spelling and autocorrect no longer change what you type in To, Cc and Bcc.
+- Satchel now asks before removing formatting from a draft that another app styled in a less common way.
+- When you type above or below a quoted message, more of what you wrote now stays in the bubble, such as lines that look like an email header or end in "wrote:".
+
 ## 0.1.35 (2026-12-25)
 
 - You can now format what you write: bold, italic, links, lists, quotes, and pictures in the text. Select some text to see the formatting bar, or use the menu at the bottom of the composer. Mail without formatting still goes out as plain text.
