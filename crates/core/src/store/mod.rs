@@ -30,6 +30,7 @@ mod types;
 
 pub use alerts::{AlertRow, AlertState};
 pub use bodies::StoredBlob;
+pub use drafts::draft_version;
 pub use history::HistoryRow;
 pub use stamps::Stamps;
 pub use types::*;

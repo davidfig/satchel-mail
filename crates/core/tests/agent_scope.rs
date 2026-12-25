@@ -103,7 +103,7 @@ async fn a_send_only_forwards_attachments_from_its_own_account() {
         Some(m) => (m, account.clone()),
         None => (find(&account).unwrap(), other.clone()),
     };
-    let err = engine.handle(&Caller::User, Command::Send { draft: fwd_draft(&draft_account, &foreign) }).await.unwrap_err();
+    let err = engine.handle(&Caller::User, Command::Send { draft: fwd_draft(&draft_account, &foreign), version: None }).await.unwrap_err();
     assert!(err.message.contains("another account"), "{err:?}");
 }
 
@@ -268,7 +268,7 @@ async fn agents_can_never_run_write_commands() {
         alerts: None,
     };
     let writes = vec![
-        Command::Send { draft: send_draft(&account) },
+        Command::Send { draft: send_draft(&account), version: None },
         Command::SaveDraft { draft: send_draft(&account) },
         Command::DeleteDraft { draft_id: "d".into() },
         Command::Trash { message_ids: ids.clone() },

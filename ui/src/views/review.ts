@@ -239,10 +239,10 @@ export class ReviewView {
       if (r.draft_id) {
         const drafts = await api.listDrafts();
         const d = drafts.find((x) => x.id === r.draft_id);
-        const opts = { title: `Draft from ${p.agent_name}` };
+        const opts = { title: `Draft from ${p.agent_name}`, version: r.version };
         // Undo, or a failed send, leaves it in Drafts and opens it to fix.
         if (!d) toast('Approved, but the draft could not be found in Drafts', { kind: 'error' });
-        else if (then === 'send') sendWithUndo(d, () => openComposer(d, opts));
+        else if (then === 'send') sendWithUndo(d, (separate) => openComposer(d, separate ? { title: opts.title, unsaved: true } : opts), opts);
         else openComposer(d, opts);
       } else {
         toast('Approved', { quiet: true });

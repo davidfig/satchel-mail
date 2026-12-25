@@ -104,3 +104,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0097 | [What was typed is a bubble, with the original below it](0097-originals-below-the-bubble.md) | Accepted |
 | 0098 | [Read style blocks before opening a draft as plain text](0098-read-style-blocks-in-drafts.md) | Accepted |
 | 0099 | [A draft's server copy goes with it](0099-a-drafts-server-copy-goes-with-it.md) | Accepted; refines 0030 |
+| 0100 | [Opening a draft that's waiting to be sent stops the send](0100-opening-a-draft-stops-its-send.md) | Accepted |

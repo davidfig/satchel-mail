@@ -6,6 +6,15 @@ use super::*;
 /// by the uploaded copy's Message-ID.
 const UPLOAD: &str = "draft-upload:";
 
+/// Names a draft's saved contents, so any change to them shows.
+pub fn draft_version(d: &Draft) -> String {
+    version_of(&to_json(d))
+}
+
+fn version_of(json: &str) -> String {
+    blake3::hash(json.as_bytes()).to_hex().to_string()
+}
+
 /// An unconfirmed upload whose draft is gone.
 pub struct LeftoverUpload {
     pub message_id_hdr: String,
@@ -109,6 +118,14 @@ impl Store {
         })
     }
 
+    /// A draft and what names it as it is now, from one read.
+    pub fn draft_and_version(&self, id: &str) -> Result<Option<(Draft, String)>> {
+        self.r(|c| {
+            let json: Option<String> = c.query_row("SELECT draft_json FROM drafts WHERE id=?", [id], |r| r.get(0)).optional()?;
+            Ok(json.map(|j| (from_json(&j), version_of(&j))))
+        })
+    }
+
     pub fn set_draft_server_message(&self, id: &str, message_id: Option<&str>) -> Result<()> {
         self.w(|c| {
             c.execute("UPDATE drafts SET server_message_id=? WHERE id=?", params![message_id, id])?;
@@ -119,6 +136,17 @@ impl Store {
     pub fn delete_draft(&self, id: &str) -> Result<()> {
         self.w(|c| {
             c.execute("DELETE FROM drafts WHERE id=?", [id])?;
+            Ok(())
+        })
+    }
+
+    /// Deletes a draft if it's still this version.
+    pub fn delete_draft_version(&self, id: &str, version: &str) -> Result<()> {
+        self.w(|c| {
+            let json: Option<String> = c.query_row("SELECT draft_json FROM drafts WHERE id=?", [id], |r| r.get(0)).optional()?;
+            if let Some(j) = json.filter(|j| version_of(j) == version) {
+                c.execute("DELETE FROM drafts WHERE id=? AND draft_json=?", [id, &j])?;
+            }
             Ok(())
         })
     }

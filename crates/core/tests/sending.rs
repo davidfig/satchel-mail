@@ -7,7 +7,7 @@ use support::mail::*;
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_goes_out_once_with_bcc_for_header_based_providers() {
     let (engine, fake, account, _dir) = setup().await;
-    engine.handle(&Caller::User, Command::Send { draft: send_draft(&account) }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft: send_draft(&account), version: None }).await.unwrap();
     wait_for(|| engine.store().list_outbox().unwrap().is_empty() && !fake.sent.lock().unwrap().is_empty()).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let sent = fake.sent.lock().unwrap().clone();
@@ -21,7 +21,7 @@ async fn a_send_goes_out_once_with_bcc_for_header_based_providers() {
 async fn an_unconfirmed_send_is_never_retried() {
     let (engine, fake, account, _dir) = setup().await;
     fake.sends_unconfirmed.store(true, std::sync::atomic::Ordering::Relaxed);
-    engine.handle(&Caller::User, Command::Send { draft: send_draft(&account) }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft: send_draft(&account), version: None }).await.unwrap();
     wait_for(|| engine.store().list_outbox().unwrap().iter().any(|o| o.status == "failed")).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(fake.sent.lock().unwrap().len(), 1, "no automatic retry");
@@ -48,11 +48,11 @@ async fn addresses_that_could_inject_headers_are_refused() {
     let evil = Draft { account_id: account.clone(), to: vec![Address::new("bob@x.test")], cc: vec![Address::new("bob@x.test>\r\nBcc: evil@e.test\r\nX: <y")], subject: "Hi".into(), ..Default::default() };
     let err = engine.handle(&a, Command::CreateProposal { action: ProposalAction::Draft { draft: evil.clone() }, rationale: "r".into(), source_thread_ids: vec![] }).await.unwrap_err();
     assert!(err.message.contains("invalid address"), "{err:?}");
-    assert!(engine.handle(&Caller::User, Command::Send { draft: evil }).await.is_err());
+    assert!(engine.handle(&Caller::User, Command::Send { draft: evil, version: None }).await.is_err());
     // A half-typed address is fine in a saved draft, but not in a send.
     let typing = Draft { account_id: account.clone(), to: vec![Address::new("bo")], ..Default::default() };
     engine.handle(&Caller::User, Command::SaveDraft { draft: typing.clone() }).await.unwrap();
-    assert!(engine.handle(&Caller::User, Command::Send { draft: typing }).await.is_err());
+    assert!(engine.handle(&Caller::User, Command::Send { draft: typing, version: None }).await.is_err());
 }
 
 #[tokio::test(flavor = "multi_thread")]

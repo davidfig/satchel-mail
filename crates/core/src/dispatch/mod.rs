@@ -217,7 +217,8 @@ impl Engine {
             }
             Command::SaveDraft { draft } => {
                 self.require_full()?;
-                ok(json!({ "draft_id": self.save_draft(draft, true)? }))
+                let (id, version) = self.save_draft(draft, true)?;
+                ok(json!({ "draft_id": id, "version": version }))
             }
             Command::DeleteDraft { draft_id } => {
                 self.require_full()?;
@@ -229,10 +230,10 @@ impl Engine {
                 self.require_full()?;
                 ok(self.edit_draft(&message_id).await?)
             }
-            Command::Send { draft } => {
+            Command::Send { draft, version } => {
                 self.require_full()?;
                 self.fetch_original(&draft).await?;
-                ok(json!({ "op_id": self.send(draft, &caller.actor())? }))
+                ok(json!({ "op_id": self.send(draft, version, &caller.actor())? }))
             }
             Command::ComposeReply { message_id, mode, include_original } => ok(self.compose_reply(&message_id, mode, include_original).await?),
             Command::GetOriginal { message_id, forward } => ok(self.get_original(&message_id, forward).await?),

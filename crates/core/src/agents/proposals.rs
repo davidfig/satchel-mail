@@ -428,8 +428,8 @@ impl Engine {
                     let sync = self.settings().sync_ai_drafts_to_server;
                     let mut d = draft.clone();
                     d.id = None;
-                    let draft_id = self.save_draft(d, sync)?;
-                    result = json!({ "ok": true, "draft_id": draft_id });
+                    let (draft_id, version) = self.save_draft(d, sync)?;
+                    result = json!({ "ok": true, "draft_id": draft_id, "version": version });
                 }
                 ProposalAction::Labels { message_ids, add, remove } => self.set_labels(message_ids, add, remove, &actor)?,
                 ProposalAction::Archive { message_ids } => self.archive(message_ids, &actor)?,

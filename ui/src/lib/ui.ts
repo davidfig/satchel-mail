@@ -35,6 +35,8 @@ interface Slot {
   count: number;
   label: HTMLElement;
   timers: number[];
+  /** Another toast took its place. */
+  replaced?: boolean;
 }
 
 // At most two toasts show: one with an action (Undo and the like), which only another action
@@ -52,10 +54,12 @@ function clearSlot(key: SlotKey) {
   slots[key] = null;
 }
 
-/** A shown toast; `setMessage` rewrites its text in place (a countdown), `dismiss` takes it down. */
+/** A shown toast; `setMessage` rewrites its text in place (a countdown), `dismiss` takes it down,
+ *  `replaced` says whether another toast took its place while it was up. */
 export interface ToastHandle {
   setMessage: (text: string) => void;
   dismiss: () => void;
+  replaced: () => boolean;
 }
 
 export function toast(message: string, opts: ToastOpts = {}): ToastHandle {
@@ -63,7 +67,7 @@ export function toast(message: string, opts: ToastOpts = {}): ToastHandle {
   const key: SlotKey = opts.sticky ? 'sticky' : opts.action ? 'action' : 'plain';
   const ms = opts.ms ?? (opts.quiet ? 1800 : 4500);
   const cur = slots[key];
-  if (key === 'plain' && opts.quiet && cur?.kind === 'error') return { setMessage: () => {}, dismiss: () => {} };
+  if (key === 'plain' && opts.quiet && cur?.kind === 'error') return { setMessage: () => {}, dismiss: () => {}, replaced: () => false };
 
   const arm = (s: Slot) => {
     s.timers.forEach(clearTimeout);
@@ -78,6 +82,7 @@ export function toast(message: string, opts: ToastOpts = {}): ToastHandle {
     arm(cur);
     return handle(key, cur);
   }
+  if (cur) cur.replaced = true;
   clearSlot(key);
   if (!toastHost) {
     toastHost = h('div.toasts', { role: 'status', 'aria-live': 'polite' });
@@ -120,6 +125,7 @@ function handle(key: SlotKey, slot: Slot): ToastHandle {
       slot.label.textContent = t;
     },
     dismiss: () => { if (slots[key] === slot) clearSlot(key); },
+    replaced: () => !!slot.replaced,
   };
 }
 

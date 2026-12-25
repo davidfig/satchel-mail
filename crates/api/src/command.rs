@@ -99,6 +99,7 @@ pub enum Command {
     /// {via: "one_click" | "email" | "browser", url?}; "browser" means the
     /// client should open `url`.
     Unsubscribe { message_id: Id },
+    /// Returns {draft_id, version}; `version` names what was saved, for `Send`.
     SaveDraft { draft: Draft },
     DeleteDraft { draft_id: Id },
     ListDrafts,
@@ -106,7 +107,13 @@ pub enum Command {
     /// one written in another client) a new local draft that replaces the
     /// server copy when saved or sent.
     EditDraft { message_id: Id },
-    Send { draft: Draft },
+    /// `version` is what the client last saved or opened. If the saved draft is
+    /// no longer that, nothing is sent and it answers `Conflict` (0100).
+    Send {
+        draft: Draft,
+        #[serde(default)]
+        version: Option<String>,
+    },
     /// Builds a reply/forward template for the composer.
     /// `include_original` asks for one that carries the original as it looks
     /// (`Draft::include_original`) instead of quoted in its text.

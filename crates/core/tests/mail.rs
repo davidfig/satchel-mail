@@ -374,7 +374,7 @@ async fn a_file_sent_inline_is_forwarded_and_guarded() {
     engine.handle(&no, propose("r3")).await.unwrap();
 
     for rid in ["pdf", "logo"] {
-        engine.handle(&Caller::User, Command::Send { draft: fwd(rid) }).await.unwrap();
+        engine.handle(&Caller::User, Command::Send { draft: fwd(rid), version: None }).await.unwrap();
     }
     wait_for(|| fake.sent.lock().unwrap().len() == 2).await;
     for raw in fake.sent.lock().unwrap().iter() {
@@ -390,7 +390,7 @@ async fn a_file_sent_inline_is_forwarded_and_guarded() {
     engine.store().set_attachments(&pdf, &[]).unwrap();
     engine.store().drop_blob(&pdf).unwrap();
     assert_eq!(engine.handle(&no, propose("pdf")).await.unwrap_err().code, ErrorCode::InvalidInput);
-    engine.handle(&Caller::User, Command::Send { draft: fwd("pdf") }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft: fwd("pdf"), version: None }).await.unwrap();
     wait_for(|| fake.sent.lock().unwrap().len() == 3).await;
     let last = satchel_mime::parse(fake.sent.lock().unwrap().last().unwrap()).unwrap();
     assert_eq!(last.attachments.iter().map(|a| (a.filename.as_str(), a.size)).collect::<Vec<_>>(), [("bill.pdf", 9)]);
@@ -405,7 +405,7 @@ async fn a_file_sent_inline_is_forwarded_and_guarded() {
     engine.store().drop_blob(&pdf).unwrap();
     fake.originals.lock().unwrap().clear();
     fake.slim.lock().unwrap().clear();
-    let err = engine.handle(&Caller::User, Command::Send { draft: fwd("pdf") }).await.unwrap_err();
+    let err = engine.handle(&Caller::User, Command::Send { draft: fwd("pdf"), version: None }).await.unwrap_err();
     assert!(err.message.contains("couldn't download"), "{err:?}");
     // Its draft is saved to the server all the same, holding nothing else up.
     let saved = fake.drafts.lock().unwrap().len();
@@ -414,7 +414,7 @@ async fn a_file_sent_inline_is_forwarded_and_guarded() {
     // Nor is one whose original is gone.
     let draft = fwd("logo");
     engine.store().delete_message(draft.forward_of.as_ref().unwrap()).unwrap();
-    assert_eq!(engine.handle(&Caller::User, Command::Send { draft }).await.unwrap_err().code, ErrorCode::InvalidInput);
+    assert_eq!(engine.handle(&Caller::User, Command::Send { draft, version: None }).await.unwrap_err().code, ErrorCode::InvalidInput);
     assert_eq!(fake.sent.lock().unwrap().len(), 3);
 }
 

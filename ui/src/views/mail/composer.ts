@@ -13,7 +13,7 @@ import { composerFiles } from './composer-files';
 import { draftSaver } from './draft-saver';
 import { createEditor, formatMenu, isInPlace } from './editor/index';
 import { originalBlock } from './original';
-import { sendsWaiting, sendWithUndo } from './sending';
+import { holdSends, releaseSends, sendsWaiting, sendWithUndo, stopSend } from './sending';
 import { closedSaved, drop, hold, holdsUnsaved, holdUnlessSaved, reopen, unsaved, type Unsaved, unsavedName } from './unsaved';
 
 /** The open composer. `keep` saves its draft and closes it, holding on to a
@@ -56,7 +56,7 @@ export async function atRisk(limit = 10_000): Promise<string[]> {
   ].filter((s) => typeof s === 'string');
 }
 
-const reopenUnsaved = (m: Unsaved) => reopen(m, ({ draft, title, source }) => openComposer(draft, { title, source, unsaved: true }));
+const reopenUnsaved = (m: Unsaved) => reopen(m, ({ draft, title, source, version }) => openComposer(draft, { title, source, version, unsaved: true }));
 
 /** Whether this draft is open, or was closed unsaved and now reopened: either is newer than what's in Drafts. */
 function resume(source: string, id?: string | null): boolean {
@@ -78,13 +78,15 @@ export function unsavedBanners(): HTMLElement[] {
 /** Open a message from Drafts in the composer, to finish and send it. */
 export async function editDraft(messageId: string) {
   const turn = ++opens;
+  const release = holdSends();
   try {
+    if (await stopSend(messageId)) return;
     if (resume(messageId)) return;
     // It may be the draft already open: read it with its latest changes.
-    if (open && !(await open.save())) {
-      toast('Couldn’t save the message you’re writing, so the draft wasn’t opened.', { kind: 'error', ms: 7000 });
-      return;
-    }
+    const saved = !open || (await open.save());
+    const refuse = () => toast('Couldn’t save the message you’re writing, so the draft wasn’t opened.', { kind: 'error', ms: 7000 });
+    // Unless it may be one waiting to be sent, which reading it shows.
+    if (!saved && !sendsWaiting()) return void refuse();
     let read, seen;
     do {
       seen = closes;
@@ -94,10 +96,15 @@ export async function editDraft(messageId: string) {
       if (turn !== opens) return;
       // One closed meanwhile may have been this draft, saved after it was read.
     } while (seen !== closes);
-    const { loses_formatting, ...draft } = read;
-    if (!resume(messageId, draft.id)) openComposer(draft, { title: 'Draft', source: messageId, losesFormatting: loses_formatting });
+    const { loses_formatting, version, ...draft } = read;
+    if (await stopSend(messageId, draft.id)) return;
+    if (resume(messageId, draft.id)) return;
+    if (!saved) return void refuse();
+    openComposer(draft, { title: 'Draft', source: messageId, version, losesFormatting: loses_formatting });
   } catch (e) {
     errorToast(e);
+  } finally {
+    release();
   }
 }
 
@@ -105,6 +112,8 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   title?: string;
   /** The message in Drafts it's opened from. */
   source?: string;
+  /** What the core calls the draft as it's saved, to send only that (0100). */
+  version?: string;
   /** The original has formatting this can't keep: read-only until converted (0091). */
   losesFormatting?: boolean;
   /** What it opens with isn't saved anywhere yet, so closing it must save. */
@@ -114,6 +123,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
 } = {}) {
   // Another composer (a reply, a mailto link) saves this one's draft first.
   opens++;
+  releaseSends();
   open?.keep();
   const accounts = store.state.accounts;
   // The account may have been removed since the message was written.
@@ -137,7 +147,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     attachments: [...(initial.attachments ?? [])],
   };
   if (!account) {
-    if (opts.unsaved) hold({ draft, title: opts.title, source: opts.source });
+    if (opts.unsaved) hold({ draft, title: opts.title, source: opts.source, version: opts.version });
     toast('Add an account in Settings first.', { kind: 'error' });
     return;
   }
@@ -150,6 +160,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   let held: Unsaved | null = null;
   let locked = !!opts.losesFormatting;
   let closed = false;
+  let { version } = opts;
   /** A file being read when it was saved couldn't be, which its own message says. */
   let unreadable = false;
 
@@ -159,7 +170,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   };
 
   const saver = draftSaver({
-    write: async () => { draft.id = (await api.saveDraft(collect())).draft_id; },
+    write: async () => { ({ draft_id: draft.id, version } = await api.saveDraft(collect())); },
     gone: () => gone,
     status: (text) => { status.textContent = text; },
     unsaved: !!opts.unsaved,
@@ -343,7 +354,8 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
       const d = { ...collect(), to: checked.to, cc: checked.cc, bcc: checked.bcc };
       forget();
       close();
-      sendWithUndo(d, () => openComposer(d, { title: opts.title, source: opts.source, unsaved: notSaved }));
+      const { title, source } = opts;
+      sendWithUndo(d, (separate) => openComposer(d, separate ? { title, unsaved: true } : { title, source, version, unsaved: notSaved }), { source, version });
     } finally {
       sending = false;
       thaw();
@@ -422,7 +434,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     has: (source, id) => opts.source === source || (!!id && draft.id === id),
     keep: () => {
       const kept = dirty() || draft.id !== null;
-      const saved = holdUnlessSaved(finish(), () => (gone ? null : (held = { draft: collect(), title: opts.title, source: opts.source })));
+      const saved = holdUnlessSaved(finish(), () => (gone ? null : (held = { draft: collect(), title: opts.title, source: opts.source, version })));
       close();
       void saved.then((ok) => {
         // Another toast would replace the one about the file.

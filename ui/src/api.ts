@@ -98,11 +98,12 @@ export const api = {
   listFavoriteSenders: () => call<string[]>('list_favorite_senders'),
   setFavoriteSenders: (emails: string[], favorite: boolean) => call('set_favorite_senders', { emails, favorite }),
   unsubscribe: (message_id: Id) => call<{ via: 'one_click' | 'email' | 'browser'; url?: string; to?: string }>('unsubscribe', { message_id }),
-  saveDraft: (draft: Draft) => call<{ draft_id: Id }>('save_draft', { draft }),
+  saveDraft: (draft: Draft) => call<{ draft_id: Id; version: string }>('save_draft', { draft }),
   deleteDraft: (draft_id: Id) => call('delete_draft', { draft_id }),
   listDrafts: () => call<Draft[]>('list_drafts'),
   editDraft: (message_id: Id) => call<EditableDraft>('edit_draft', { message_id }),
-  send: (draft: Draft) => call<{ op_id: Id }>('send', { draft }),
+  /** `version` is what was last saved or opened: if the saved draft isn't that any more, it answers `conflict` (0100). */
+  send: (draft: Draft, version?: string) => call<{ op_id: Id }>('send', { draft, version }),
   composeReply: (message_id: Id, mode: ReplyMode) => call<Draft>('compose_reply', { message_id, mode, include_original: true }),
   getOriginal: (message_id: Id, forward: boolean) => call<OriginalMessage>('get_original', { message_id, forward }),
   suggestAddresses: (prefix: string) => call<Address[]>('suggest_addresses', { prefix }),
@@ -135,7 +136,7 @@ export const api = {
 
   listProposals: (status: ProposalStatus | null = null) => call<Proposal[]>('list_proposals', { status }),
   approveProposal: (proposal_id: Id, edited: ProposalAction | null = null) =>
-    call<{ ok: boolean; draft_id?: Id; event_id?: Id; contact_id?: Id }>('approve_proposal', { proposal_id, edited }),
+    call<{ ok: boolean; draft_id?: Id; version?: string; event_id?: Id; contact_id?: Id }>('approve_proposal', { proposal_id, edited }),
   rejectProposal: (proposal_id: Id, note: string | null) => call('reject_proposal', { proposal_id, note }),
 
   listAgents: () => call<Agent[]>('list_agents'),

@@ -48,7 +48,7 @@ async fn a_reply_or_forward_carries_the_original_as_it_looks() {
         d.body_text = "See  below".into();
         change(&mut d);
         let before = fake.sent.lock().unwrap().len();
-        engine.handle(&Caller::User, Command::Send { draft: d }).await.unwrap();
+        engine.handle(&Caller::User, Command::Send { draft: d, version: None }).await.unwrap();
         wait_for(|| fake.sent.lock().unwrap().len() > before).await;
         let raw = fake.sent.lock().unwrap().last().unwrap().clone();
         satchel_mime::parse(&raw).unwrap()
@@ -93,7 +93,7 @@ async fn a_reply_or_forward_carries_the_original_as_it_looks() {
     // A deleted original isn't left out without a word.
     let d: Draft = ask(&engine, compose(&news, ReplyMode::Reply, true)).await;
     engine.store().delete_message(&news).unwrap();
-    let e = engine.handle(&Caller::User, Command::Send { draft: d.clone() }).await.unwrap_err();
+    let e = engine.handle(&Caller::User, Command::Send { draft: d.clone(), version: None }).await.unwrap_err();
     assert!(e.message.contains("was deleted"), "{e:?}");
     let saved = fake.drafts.lock().unwrap().len();
     engine.handle(&Caller::User, Command::SaveDraft { draft: d }).await.unwrap();
@@ -111,7 +111,7 @@ async fn pictures_in_the_text_are_sent_in_place() {
         attachments: vec![picture("a"), picture("b")],
         ..send_draft(&account)
     };
-    engine.handle(&Caller::User, Command::Send { draft: draft.clone() }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft: draft.clone(), version: None }).await.unwrap();
     wait_for(|| !fake.sent.lock().unwrap().is_empty()).await;
     let p = satchel_mime::parse(&fake.sent.lock().unwrap()[0]).unwrap();
     assert_eq!(p.attachments.iter().map(|a| (a.filename.as_str(), a.inline)).collect::<Vec<_>>(), [("a.png", true), ("b.png", false)]);
@@ -139,7 +139,7 @@ async fn a_reply_can_be_sent_from_another_account() {
     d.from = None;
     engine.handle(&Caller::User, Command::SaveDraft { draft: d.clone() }).await.unwrap();
     wait_for(|| !fake.drafts.lock().unwrap().is_empty()).await;
-    engine.handle(&Caller::User, Command::Send { draft: d }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft: d, version: None }).await.unwrap();
     wait_for(|| !fake.sent.lock().unwrap().is_empty()).await;
     assert!(satchel_mime::parse(&fake.sent.lock().unwrap()[0]).unwrap().html.unwrap().contains("<b>there</b>"));
     // The original is marked answered on its own account's server.

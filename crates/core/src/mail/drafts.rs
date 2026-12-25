@@ -7,10 +7,10 @@ use satchel_api::*;
 use serde_json::json;
 
 use crate::engine::{Engine, Mode};
-use crate::error::{forbidden, invalid, not_found};
+use crate::error::{err, forbidden, invalid, not_found};
 use crate::mail::original::quoted_text;
 use crate::mail::send_as;
-use crate::store::{LocalChange, new_id};
+use crate::store::{LocalChange, draft_version, new_id};
 
 impl Engine {
     pub(crate) async fn compose_reply(&self, message_id: &str, mode: ReplyMode, include_original: bool) -> Result<Draft> {
@@ -72,17 +72,18 @@ impl Engine {
         }
         Ok(d)
     }
-    pub(crate) fn save_draft(&self, mut draft: Draft, sync_to_server: bool) -> Result<String> {
+    pub(crate) fn save_draft(&self, mut draft: Draft, sync_to_server: bool) -> Result<(String, String)> {
         self.store.get_account(&draft.account_id)?.ok_or_else(|| not_found("account"))?;
         check_addresses(&draft, false)?;
         if draft.id.is_none() {
             draft.id = Some(new_id());
         }
         let id = self.store.save_draft(&draft)?;
+        let version = draft_version(&draft);
         if sync_to_server && self.mode == Mode::Full {
             self.enqueue(&draft.account_id, "save_draft", json!({ "draft_id": id }), "user")?;
         }
-        Ok(id)
+        Ok((id, version))
     }
 
     pub(crate) async fn edit_draft(&self, message_id: &str) -> Result<EditableDraft> {
@@ -91,9 +92,9 @@ impl Engine {
         let raw = self.full_raw_for(message_id).await?.ok_or_else(|| not_found("message body"))?;
         // Satchel's own drafts name their local draft.
         if let Some(id) = header_value(&raw, "X-Satchel-Draft-Id")
-            && let Some((d, _)) = self.store.get_draft(&id)?
+            && let Some((draft, version)) = self.store.draft_and_version(&id)?
         {
-            return Ok(EditableDraft { draft: d, loses_formatting: false });
+            return Ok(EditableDraft { draft, loses_formatting: false, version });
         }
         let p = satchel_mime::parse(&raw).unwrap_or_default();
         let plain = satchel_mime::editable_draft(&raw);
@@ -136,8 +137,8 @@ impl Engine {
             // The copy was deleted while it was being opened: put it back.
             self.enqueue(&account, "save_draft", json!({ "draft_id": id }), "user")?;
         }
-        let draft = self.store.get_draft(&id)?.map(|(d, _)| d).unwrap_or(draft);
-        Ok(EditableDraft { draft, loses_formatting: plain.loses_formatting })
+        let (draft, version) = self.store.draft_and_version(&id)?.unwrap_or((draft, String::new()));
+        Ok(EditableDraft { draft, loses_formatting: plain.loses_formatting, version })
     }
 
     pub(crate) fn delete_draft(&self, id: &str) -> Result<()> {
@@ -150,7 +151,7 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn send(&self, draft: Draft, actor: &str) -> Result<String> {
+    pub(crate) fn send(&self, draft: Draft, version: Option<String>, actor: &str) -> Result<String> {
         if actor != "user" {
             return Err(forbidden("only the user can send mail"));
         }
@@ -162,10 +163,13 @@ impl Engine {
         check_addresses(&draft, true)?;
         let from = send_as::sender(&acc, draft.from.as_ref())?;
         let raw = self.build_raw(&draft, false)?;
-        let draft_id = match &draft.id {
-            Some(id) if self.store.get_draft(id)?.is_some() => Some(id.clone()),
-            _ => None,
+        let saved = match &draft.id {
+            Some(id) => self.store.draft_and_version(id)?.map(|(_, v)| v),
+            None => None,
         };
+        if draft.id.is_some() && version.is_some() && saved != version {
+            return Err(err(ErrorCode::Conflict, "this draft was changed, sent or deleted since you opened it"));
+        }
         let op = self.enqueue(
             &acc.id,
             "send",
@@ -174,7 +178,8 @@ impl Engine {
                 "rcpts": rcpts,
                 "from": from.email,
                 "subject": draft.subject,
-                "draft_id": draft_id,
+                "draft_id": saved.as_ref().and(draft.id.as_ref()),
+                "draft_version": saved,
                 "reply_to_message": draft.in_reply_to,
             }),
             actor,

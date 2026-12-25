@@ -103,7 +103,7 @@ impl Client {
 
     async fn send(&self, to: &str, subject: &str, body: &str, in_reply_to: Option<Id>) {
         let draft = Draft { account_id: self.account.clone(), to: vec![Address::new(to)], subject: subject.into(), body_text: body.into(), in_reply_to, ..Default::default() };
-        self.run(Command::Send { draft }).await;
+        self.run(Command::Send { draft, version: None }).await;
     }
 
     /// Delete all this test's mail for good, and wait for the server to hear.

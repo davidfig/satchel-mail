@@ -66,6 +66,8 @@ pub struct Fake {
     pub smtp_tests: Mutex<Vec<String>>,
     /// Make sends fail as if the connection dropped before the server confirmed.
     pub sends_unconfirmed: std::sync::atomic::AtomicBool,
+    /// Drop the connection on the next send, before the server has it.
+    pub drop_send: std::sync::atomic::AtomicBool,
     /// Full raw messages by remote id, for `fetch_raw` (delivered ones).
     pub originals: Mutex<std::collections::HashMap<String, Vec<u8>>>,
     /// Copies without attachments by remote id, for `fetch_without_attachments`.
@@ -199,6 +201,9 @@ impl MailProvider for Fake {
             self.server_drafts.lock().unwrap().remove(&message.remote_id);
         }
         if let ResolvedOp::Send { raw, from, send_as, smtp, .. } = op {
+            if self.drop_send.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                return Err(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into());
+            }
             self.sent.lock().unwrap().push(raw.clone());
             self.routes.lock().unwrap().push((from.clone(), *send_as, smtp.clone()));
             if self.sends_unconfirmed.load(std::sync::atomic::Ordering::Relaxed) {

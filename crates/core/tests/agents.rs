@@ -17,7 +17,7 @@ async fn agents_read_and_propose_but_cannot_act() {
     let ids = engine.store().thread_message_ids(&kickoff.thread_id).unwrap();
     let err = engine.handle(&a, Command::Archive { message_ids: ids.clone() }).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::Forbidden);
-    let err = engine.handle(&a, Command::Send { draft: Draft { account_id: account.clone(), to: vec![Address::new("x@y")], ..Default::default() } }).await.unwrap_err();
+    let err = engine.handle(&a, Command::Send { draft: Draft { account_id: account.clone(), to: vec![Address::new("x@y")], ..Default::default() }, version: None }).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::Forbidden);
 
     // Proposing works and is de-duplicated.

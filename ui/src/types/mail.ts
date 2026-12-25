@@ -221,6 +221,8 @@ export interface OriginalMessage {
 export interface EditableDraft extends Draft {
   /** It has formatting the composer can't edit, which saving would lose (0091). */
   loses_formatting: boolean;
+  /** Names the draft as it's saved, for `send`. */
+  version: string;
 }
 
 export type ReplyMode = 'reply' | 'reply_all' | 'forward';

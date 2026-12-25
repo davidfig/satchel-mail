@@ -23,7 +23,7 @@ async fn set(engine: &Arc<Engine>, account: &str, list: Vec<SendAs>, creds: &[(&
 
 async fn send_and_wait(engine: &Arc<Engine>, fake: &Fake, draft: Draft) -> (String, (String, bool, Option<SmtpRelay>)) {
     let before = fake.sent.lock().unwrap().len();
-    engine.handle(&Caller::User, Command::Send { draft }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft, version: None }).await.unwrap();
     wait_for(|| fake.sent.lock().unwrap().len() > before).await;
     let raw = String::from_utf8_lossy(&fake.sent.lock().unwrap()[before]).into_owned();
     (raw, fake.routes.lock().unwrap()[before].clone())
@@ -48,7 +48,7 @@ async fn a_message_goes_out_from_the_chosen_send_as_address() {
     // An address that isn't the account's is refused, from the user or an agent.
     let mut d = send_draft(&account);
     d.from = Some(Address::new("ceo@bank.test"));
-    assert!(engine.handle(&Caller::User, Command::Send { draft: d.clone() }).await.is_err());
+    assert!(engine.handle(&Caller::User, Command::Send { draft: d.clone(), version: None }).await.is_err());
     let a = agent(&engine, AgentPolicy::default()).await;
     let err = engine.handle(&a, Command::CreateProposal { action: ProposalAction::Draft { draft: d }, rationale: "r".into(), source_thread_ids: vec![] }).await.unwrap_err();
     assert!(err.message.contains("isn't one of"), "{err:?}");

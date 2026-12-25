@@ -396,6 +396,9 @@ pub struct EditableDraft {
     /// leaves out, so saving it would lose them (0091).
     #[serde(default)]
     pub loses_formatting: bool,
+    /// Names the draft as it's saved, for `Command::Send`.
+    #[serde(default)]
+    pub version: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

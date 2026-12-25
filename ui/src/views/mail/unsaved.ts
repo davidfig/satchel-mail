@@ -10,6 +10,8 @@ export interface Unsaved {
   title?: string;
   /** The message in Drafts it was opened from, if any. */
   source?: string;
+  /** What the core calls the draft as it's saved. */
+  version?: string;
 }
 
 let messages: readonly Unsaved[] = [];

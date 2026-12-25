@@ -133,8 +133,17 @@ impl Engine {
                 }
                 let tidy = async {
                     if let Some(d) = draft_id {
-                        self.store.delete_draft(&d)?;
+                        // Sends queued by older versions don't name one.
+                        match p.get("draft_version").and_then(Value::as_str) {
+                            Some(v) => self.store.delete_draft_version(&d, v)?,
+                            None => self.store.delete_draft(&d)?,
+                        }
                         self.store.delete_cursor(&ctx.account.id, &format!("draft:{d}"))?;
+                        // Changed since it was sent: keep that version, and put it
+                        // back on the server, whose copy went with the send.
+                        if let Some((kept, _)) = self.store.get_draft(&d)? {
+                            self.enqueue(&kept.account_id, "save_draft", json!({ "draft_id": d }), &op.actor)?;
+                        }
                     }
                     if let Some(sd) = server_draft.filter(|r| !r.id.is_empty()) {
                         self.store.delete_message(&sd.id)?;

@@ -168,9 +168,9 @@ export class ReplyBox {
       return;
     }
     try {
-      await this.approve(d);
+      const version = await this.approve(d);
       this.clear();
-      sendWithUndo(d, () => openComposer(d, { unsaved: true }));
+      sendWithUndo(d, (separate) => openComposer(d, { unsaved: true, version: separate ? undefined : version }), { version });
     } catch (e) {
       errorToast(e);
     }
@@ -199,24 +199,26 @@ export class ReplyBox {
     const d = this.draft();
     if (!d) return;
     const typed = this.input.value.trim() !== '';
+    let version: string | undefined;
     try {
-      await this.approve(d);
+      version = await this.approve(d);
     } catch (e) {
       errorToast(e);
       return;
     }
     this.clear();
-    openComposer(d, { dropped, unsaved: typed && !d.id });
+    openComposer(d, { dropped, version, unsaved: typed && !d.id });
   }
 
-  /** Settles an agent's draft shown here as approved, so it can't also be sent from Review. */
-  private async approve(d: Draft) {
-    if (!this.proposal) return;
+  /** Settles an agent's draft shown here as approved, so it can't also be sent from Review. Returns what the core calls the saved draft. */
+  private async approve(d: Draft): Promise<string | undefined> {
+    if (!this.proposal) return undefined;
     const r = await api.approveProposal(this.proposal.id, { type: 'draft', draft: d });
     d.id = r.draft_id ?? null;
     this.proposal = null;
     this.root.classList.remove('proposed');
     this.note.textContent = '';
     this.root.querySelector<HTMLElement>('.discard')!.hidden = true;
+    return r.version;
   }
 }

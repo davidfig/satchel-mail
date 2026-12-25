@@ -169,7 +169,7 @@ async fn a_draft_sent_while_it_uploads_leaves_no_copy() {
     let mut d = note(&account, "Sent");
     d.id = Some(save(&engine, &d).await);
     uploads(&fake, 1).await;
-    engine.handle(&Caller::User, Command::Send { draft: d }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft: d, version: None }).await.unwrap();
     fake.hold_draft_replies.store(false, Relaxed);
     settled(&engine).await;
     assert_eq!(fake.sent.lock().unwrap().len(), 1);
@@ -184,7 +184,7 @@ async fn a_draft_sent_after_an_unconfirmed_upload_leaves_no_copy() {
     d.id = Some(save(&engine, &d).await);
     uploads(&fake, 1).await;
     // Sends don't wait for the save to be retried.
-    engine.handle(&Caller::User, Command::Send { draft: d }).await.unwrap();
+    engine.handle(&Caller::User, Command::Send { draft: d, version: None }).await.unwrap();
     settled(&engine).await;
     fake.sync_drafts.store(true, Relaxed);
     sync(&engine, &account).await;
@@ -352,4 +352,113 @@ async fn a_discard_is_never_mistaken_for_a_draft_saved_again() {
     }
     settled(&engine).await;
     assert!(on_server(&fake).is_empty());
+}
+
+/// Sends a draft that was last seen as `version`.
+async fn send(engine: &Arc<Engine>, draft: &Draft, version: &str) -> anyhow::Result<(), ApiError> {
+    engine.handle(&Caller::User, Command::Send { draft: draft.clone(), version: Some(version.into()) }).await.map(|_| ())
+}
+
+async fn save_version(engine: &Arc<Engine>, draft: &mut Draft) -> String {
+    let v = engine.handle(&Caller::User, Command::SaveDraft { draft: draft.clone() }).await.unwrap();
+    draft.id = Some(v["draft_id"].as_str().unwrap().into());
+    v["version"].as_str().unwrap().into()
+}
+
+fn stored(engine: &Engine, draft: &Draft) -> Option<String> {
+    engine.store().get_draft(draft.id.as_ref().unwrap()).unwrap().map(|(d, _)| d.subject)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_changed_or_deleted_since_it_was_last_seen_is_not_sent() {
+    let (engine, fake, account, _dir) = setup().await;
+    let mut draft = note(&account, "Mine");
+    let seen = save_version(&engine, &mut draft).await;
+
+    // At once: a clock couldn't tell the two saves apart.
+    let theirs = Draft { subject: "Theirs".into(), ..draft.clone() };
+    save(&engine, &theirs).await;
+    assert_eq!(send(&engine, &draft, &seen).await.unwrap_err().code, ErrorCode::Conflict);
+    assert_eq!(stored(&engine, &draft).as_deref(), Some("Theirs"));
+
+    delete(&engine, draft.id.as_ref().unwrap()).await;
+    assert_eq!(send(&engine, &draft, &seen).await.unwrap_err().code, ErrorCode::Conflict);
+    settled(&engine).await;
+    assert!(fake.sent.lock().unwrap().is_empty());
+
+    // The same contents again is the same version, and goes out.
+    save(&engine, &draft).await;
+    send(&engine, &draft, &seen).await.unwrap();
+    settled(&engine).await;
+    assert_eq!(fake.sent.lock().unwrap().len(), 1);
+    assert_eq!(stored(&engine, &draft), None);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_opened_draft_can_be_sent_as_it_is() {
+    let (engine, fake, account, _dir) = setup().await;
+    save(&engine, &note(&account, "Ours")).await;
+    settled(&engine).await;
+    let foreign = b"From: me@x.test\r\nTo: bob@x.test\r\nSubject: Foreign\r\nMessage-ID: <foreign@x.test>\r\nDate: Mon, 21 Dec 2026 10:00:00 +0000\r\n\r\nHi\r\n";
+    fake.server_drafts.lock().unwrap().insert("foreign".into(), foreign.to_vec());
+    for rid in ["draft-1", "foreign"] {
+        let message_id = bring_down(&engine, &fake, &account, rid, "Drafts");
+        let v = engine.handle(&Caller::User, Command::EditDraft { message_id }).await.unwrap();
+        let opened: EditableDraft = serde_json::from_value(v).unwrap();
+        send(&engine, &opened.draft, &opened.version).await.unwrap();
+        settled(&engine).await;
+        assert_eq!(stored(&engine, &opened.draft), None);
+    }
+    assert_eq!(fake.sent.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_changed_after_it_was_sent_is_kept_until_discarded() {
+    for lose_reply in [false, true] {
+        let (engine, fake, account, _dir) = setup().await;
+        let mut draft = note(&account, "Sent");
+        let seen = save_version(&engine, &mut draft).await;
+        settled(&engine).await;
+
+        // The send waits (offline, say) while the draft is still there to edit.
+        fake.hold_ops.store(true, Relaxed);
+        send(&engine, &draft, &seen).await.unwrap();
+        save(&engine, &Draft { subject: "Newer".into(), ..draft.clone() }).await;
+        fake.lose_draft_reply.store(lose_reply, Relaxed);
+        fake.hold_ops.store(false, Relaxed);
+        wait_for(|| fake.sent.lock().unwrap().len() == 1).await;
+        settled(&engine).await;
+        assert_eq!(stored(&engine, &draft).as_deref(), Some("Newer"));
+        // On the server too, or it wouldn't show in Drafts.
+        assert!(on_server(&fake).contains(&"Newer".to_string()));
+
+        fake.sync_drafts.store(true, Relaxed);
+        delete(&engine, draft.id.as_ref().unwrap()).await;
+        wait_for(|| on_server(&fake).is_empty()).await;
+        settled(&engine).await;
+        assert_eq!(stored(&engine, &draft), None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_draft_uploaded_while_its_send_waits_to_retry_stays_on_the_server() {
+    let (engine, fake, account, _dir) = setup().await;
+    let mut draft = note(&account, "Sent");
+    let seen = save_version(&engine, &mut draft).await;
+    settled(&engine).await;
+
+    fake.drop_send.store(true, Relaxed);
+    send(&engine, &draft, &seen).await.unwrap();
+    wait_for(|| engine.store().list_outbox().unwrap().iter().any(|o| o.last_error.is_some())).await;
+    save(&engine, &Draft { subject: "Newer".into(), ..draft.clone() }).await;
+    wait_for(|| on_server(&fake) == ["Newer"]).await;
+    assert!(fake.sent.lock().unwrap().is_empty());
+
+    // The send takes the server's copy of its draft with it, which is now the newer one.
+    let id = engine.store().list_outbox().unwrap()[0].id.clone();
+    engine.handle(&Caller::User, Command::RetryOutbox { id }).await.unwrap();
+    wait_for(|| fake.sent.lock().unwrap().len() == 1).await;
+    settled(&engine).await;
+    assert_eq!(on_server(&fake), ["Newer"]);
+    assert_eq!(stored(&engine, &draft).as_deref(), Some("Newer"));
 }
