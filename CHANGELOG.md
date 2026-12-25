@@ -11,6 +11,17 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.35 (2026-12-25)
+
+- You can now format what you write: bold, italic, links, lists, quotes, and pictures in the text. Select some text to see the formatting bar, or use the menu at the bottom of the composer. Mail without formatting still goes out as plain text.
+- Replies and forwards now keep the original as it looked, with its layout, tables and pictures. You see it below your text as you write, and can remove it or turn it into plain text to answer between its lines.
+- A forward now lists the files it will send, and you can take any of them out.
+- Bubbles in a conversation now show formatting and pictures. Before, they showed only the text.
+- When you read a forward or a reply, the bubble holds just what the person wrote, with the original below it at full width. In later replies the original stays folded behind "•••".
+- Drafts started in another mail app now open with their formatting, if it's a kind Satchel can edit. For anything else, Satchel still asks first.
+- Some formatted emails were missing text after "url(". It shows now.
+- Replying from a different account now marks the original as answered.
+
 ## 0.1.34 (2026-12-24)
 
 - PDFs and other files that a sender's app marks "inline", as Apple Mail often does, now show as attachments, with a paperclip in the list. Before, nothing in Satchel showed they were there.
