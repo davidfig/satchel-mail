@@ -92,6 +92,8 @@ button.avatar-link:hover .avatar { box-shadow: 0 0 0 2px var(--accent-soft); }
 .bubble .quoted.framed .html-wrap { padding: 6px; border-radius: 10px; }
 .text-body > .link, .quoted.framed > .link { height: auto; margin-top: 4px; padding: 0; white-space: normal; text-align: left; }
 .quoted.framed > .link { padding: 0 8px; }
+/* The quote inside has its own line. */
+.quoted:has(> blockquote) { border: none; padding: 0; }
 /* An open original gets the most room a bubble can have. */
 .convo-line:has(.quoted.framed:not([hidden])) { width: 100%; }
 .convo-line:has(.quoted.framed:not([hidden])) .bubble { flex: 1; max-width: min(760px, 100%); }
@@ -177,6 +179,8 @@ button.unsubscribe { height: 28px; padding: 0 10px; font-size: 12.5px; margin-ri
 .convo-more { opacity: 0; width: 26px; height: 26px; flex: none; }
 .convo-row:hover .convo-more, .convo-more:focus-visible { opacity: 1; }
 .convo-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 10px 0 4px; transition: background .4s; }
+/* The mail a message passes on or answers, under the bubble with what was typed. */
+.convo-card.convo-original { align-self: stretch; margin: 6px 0 4px; }
 .convo-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .convo-card-head .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

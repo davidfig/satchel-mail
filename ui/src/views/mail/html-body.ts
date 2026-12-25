@@ -1,10 +1,11 @@
 // A bubble's formatted text (0096). The sender's HTML never goes on the page:
 // it's read into the editor's few kinds of formatting, and elements are made
-// from those. What they quoted opens in a sandboxed frame, looking as it did.
+// from those. What they quoted is drawn the same way (0097), or in a sandboxed
+// frame, looking as it did, when it's laid out or its colours matter.
 
 import type { Node } from 'prosemirror-model';
 import { h } from '../../lib/dom';
-import { messageParts } from '../../lib/thread';
+import { looksAsSent, messageParts, type MessagePart } from '../../lib/thread';
 import type { DeceptiveLink, MessageDetail } from '../../types';
 import { docFromHtml } from './editor/read';
 import { htmlFrame, linkedText, messageLink, quoteToggle } from './message-body';
@@ -18,10 +19,11 @@ interface Links {
 }
 
 /** The message with its formatting and pictures, or null if its HTML has nothing we can show.
- *  `showOriginal` swaps in the full-width view; `showHistory` starts with the quoted history open. */
-export function htmlBody(m: MessageDetail, cautious: boolean, showOriginal: () => void, showHistory: boolean): HTMLElement | null {
+ *  `showOriginal` swaps in the full-width view; `showHistory` starts with the quoted history open.
+ *  `note` is a forward's own text, when what it passes on is shown elsewhere. */
+export function htmlBody(m: MessageDetail, cautious: boolean, showOriginal: () => void, showHistory: boolean, note?: string): HTMLElement | null {
   // Laying out a huge message as separate elements could freeze the app. Pictures don't count.
-  if (m.html_body!.replace(/"data:image\/[^"<>]*"/gi, '').length > MAX_HTML) return null;
+  if ((note ?? m.html_body!).replace(/"data:image\/[^"<>]*"/gi, '').length > MAX_HTML) return null;
   const links = { cautious, deceptive: m.deceptive_links ?? [] };
   const picture = (src: string) => (isShown(src, m.remote_images_allowed) ? { src, id: '' } : null);
   const el = h('div.text-body');
@@ -29,10 +31,20 @@ export function htmlBody(m: MessageDetail, cautious: boolean, showOriginal: () =
   let empty = true;
   let missing = false;
   let opened = false;
-  for (const part of messageParts(m.html_body!, m.subject)) {
+  const draw = (html: string, leftOut: () => void) => trimmed(docFromHtml(html, picture, leftOut));
+  const parts: MessagePart[] = note === undefined ? messageParts(m.html_body!, m.subject) : [{ html: note, quoted: false }];
+  for (const part of parts) {
     if (part.quoted) {
-      const block = h('div.quoted.framed', { hidden: true });
+      const block = h('div.quoted', { hidden: true });
       const toggle = quoteToggle(block, () => {
+        let without = false;
+        const blocks = looksAsSent(part) ? [] : draw(part.html, () => { without = true; });
+        if (blocks.length) {
+          block.append(...blocks.map((n) => render(n, links)));
+          if (without && m.remote_images_blocked) block.append(loadImages());
+          return;
+        }
+        block.classList.add('framed');
         block.append(htmlFrame(part.html, cautious, m.remote_images_allowed, links.deceptive));
         if (m.remote_images_blocked) block.append(loadImages());
       });
@@ -43,7 +55,7 @@ export function htmlBody(m: MessageDetail, cautious: boolean, showOriginal: () =
       el.append(toggle, block);
       continue;
     }
-    const blocks = trimmed(docFromHtml(part.html, picture, () => { missing = true; }));
+    const blocks = draw(part.html, () => { missing = true; });
     if (blocks.length) empty = false;
     el.append(...blocks.map((n) => render(n, links)));
   }

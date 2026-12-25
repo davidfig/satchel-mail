@@ -1,6 +1,6 @@
 # 0096. Bubbles show formatting
 
-- **Status:** Accepted
+- **Status:** Accepted; how quoted history and forwards look changed by 0097
 - **Date:** 2026-12-24
 
 ## Context

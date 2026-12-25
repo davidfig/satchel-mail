@@ -8,10 +8,10 @@ import { contextMenu, copyText, errorToast, popupMenu } from '../../lib/ui';
 import type { MenuItem } from '../../lib/ui';
 import { store } from '../../state';
 import type { Address, MessageDetail, ReplyMode, Thread } from '../../types';
-import { looksDesigned, planFold, stripHtmlQuotes, threadMarkdown } from '../../lib/thread';
+import { looksDesigned, planFold, splitForward, splitReply, splitTextForward, splitTextReply, stripHtmlQuotes, threadMarkdown, type Forward } from '../../lib/thread';
 import { attachments } from './attachments';
 import { htmlBody } from './html-body';
-import { draftBanner, htmlFrame, inviteCard, textBody, viewSource, warnings } from './message-body';
+import { draftBanner, htmlFrame, inviteCard, linkedText, quoteToggle, textBody, viewSource, warnings } from './message-body';
 
 /** Consecutive messages from one sender within this window share a name line. */
 const GROUP_MS = 15 * 60_000;
@@ -26,6 +26,20 @@ export function mineFor(thread: Thread): Mine {
 }
 
 const normId = (id: string | null) => (id ?? '').trim().replace(/^<|>$/g, '').toLowerCase();
+
+/** A message as what was typed and the mail below it, passed on or answered. */
+interface Split extends Forward {
+  reply: boolean;
+  open: boolean;
+}
+
+function split(m: MessageDetail): Split | null {
+  if (!m.text_body.trim() || m.body_pending) return null;
+  const forward = m.html_body ? splitForward(m.html_body, m.subject) : splitTextForward(m.text_body, m.subject);
+  if (forward) return { ...forward, reply: false, open: true };
+  const reply = m.html_body ? splitReply(m.html_body, m.subject) : splitTextReply(m.text_body);
+  return reply && { ...reply, reply: true };
+}
 
 /** Renders a thread as a stream of bubbles (person-to-person mail) and cards (formatted mail). */
 export class Conversation {
@@ -120,6 +134,9 @@ export class Conversation {
   }
 
   private message(m: MessageDetail, showName: boolean, parent: MessageDetail | null): HTMLElement {
+    const parts = split(m);
+    // A note we can't draw (its picture is blocked, say) is left in the whole message.
+    if (parts && !(m.html_body && looksDesigned(parts.note)) && this.note(m, parts)) return this.bubble(m, showName, parent, parts);
     const formatted = m.html_body ? stripHtmlQuotes(m.html_body) : null;
     const asCard = !!formatted && (!m.text_body.trim() || looksDesigned(formatted.html));
     return asCard ? this.card(m, formatted!) : this.bubble(m, showName, parent);
@@ -147,7 +164,8 @@ export class Conversation {
     return !!m.unsubscribe && !!this.opts.onUnsubscribe && !this.mine(m.from);
   }
 
-  private bubble(m: MessageDetail, showName: boolean, parent: MessageDetail | null): HTMLElement {
+  /** With `parts`, the bubble holds what was typed, and the mail it passes on or answers is below at full width (0097). */
+  private bubble(m: MessageDetail, showName: boolean, parent: MessageDetail | null, parts?: Split): HTMLElement {
     const mine = this.mine(m.from);
     const row = h(`div.convo-row${mine ? '.mine' : ''}`, { dataset: { msg: m.id } });
     const swap = m.html_body ? () => row.replaceWith(this.card(m, { html: m.html_body!, quoted: null })) : undefined;
@@ -161,9 +179,17 @@ export class Conversation {
     if (m.flags.draft) body.append(draftBanner(m));
     if (m.invite) body.append(inviteCard(m, !!this.opts.spam));
     if (m.body_pending) body.append(h('p.muted', 'Downloading message…'));
+    else if (parts) body.append(this.note(m, parts, swap)!);
     else body.append((swap && htmlBody(m, this.cautious(m), swap, this.isFirst(m))) || textBody(m.text_body, this.cautious(m), this.isFirst(m)));
     const atts = attachments(m);
-    if (atts) body.append(atts);
+    // A forward's files belong to what it passes on.
+    const original = parts && this.original(m, parts, parts.reply ? null : atts, (fresh) => {
+      const next = this.message(fresh, showName, parent);
+      row.replaceWith(next);
+      next.querySelector<HTMLElement>('.quote-toggle[aria-expanded="false"]')?.click();
+    });
+    if (original?.toggle) body.append(original.toggle);
+    if (atts && (!parts || parts.reply)) body.append(atts);
 
     const more = h('button.icon-btn.convo-more', { 'aria-label': 'Message actions', on: { click: (e: MouseEvent) => this.menu(e.currentTarget as HTMLElement, m, swap) } }, icon('more', 16));
     contextMenu(row, () => this.menuItems(m, swap));
@@ -173,12 +199,53 @@ export class Conversation {
       !mine && (showName ? avatarLink(m.from) : h('span.avatar-gap')),
       body,
       more));
+    if (original) row.append(original.card);
     return row;
   }
 
   /** The first message here has nothing above it, so what it quotes shows: it's the only copy of what came before. */
   private isFirst(m: MessageDetail): boolean {
     return this.thread.messages[0]?.id === m.id;
+  }
+
+  /** What was typed above the original, or null if it can't be drawn. */
+  private note(m: MessageDetail, parts: Split, showOriginal?: () => void): HTMLElement | null {
+    if (m.html_body) return htmlBody(m, this.cautious(m), showOriginal ?? (() => {}), false, parts.note);
+    return textBody(parts.note, this.cautious(m));
+  }
+
+  /** A plain original: its header as it is, then the message like any other text. */
+  private plainOriginal(m: MessageDetail, text: string): HTMLElement[] {
+    const end = /\n[ \t]*\n/.exec(text)?.index ?? text.length;
+    return [h('div.text-body', linkedText(text.slice(0, end), this.cautious(m)), h('br'), h('br')), textBody(text.slice(end).trimStart(), this.cautious(m), true)];
+  }
+
+  /** The mail a message passes on or answers, looking as it did. A later reply's starts folded behind "•••", since it's above. */
+  private original(m: MessageDetail, parts: Split, atts: HTMLElement | null, redraw: (fresh: MessageDetail) => void): { card: HTMLElement; toggle: HTMLElement | null } {
+    const card = h('div.convo-card.convo-original', { role: 'group', 'aria-label': parts.reply ? 'Quoted message' : 'Forwarded message' });
+    const fill = () => {
+      if (m.remote_images_blocked) card.append(this.imagesBanner(m, redraw));
+      if (m.html_body) card.append(htmlFrame(parts.original, this.cautious(m), m.remote_images_allowed, m.deceptive_links ?? []));
+      else card.append(...this.plainOriginal(m, parts.original));
+      if (atts) card.append(atts);
+    };
+    if (!parts.reply || this.isFirst(m)) {
+      fill();
+      return { card, toggle: null };
+    }
+    card.hidden = true;
+    const toggle = quoteToggle(card, fill);
+    if (parts.open) toggle.click();
+    return { card, toggle };
+  }
+
+  private imagesBanner(m: MessageDetail, redraw: (fresh: MessageDetail) => void): HTMLElement {
+    return h('div.banner',
+      icon('image', 16),
+      h('span', 'Remote images are hidden to protect your privacy.'),
+      h('button.link', { title: 'Load remote images for this message only', on: { click: () => void this.loadImages(m, false, redraw) } }, 'Show once'),
+      h('button.link', { title: 'Always load remote images from this sender', on: { click: () => void this.loadImages(m, true, redraw) } }, `Always for ${m.from?.email ?? 'sender'}`),
+      h('button.link', { title: 'Open the remote images setting in Privacy', on: { click: () => store.set({ view: 'settings', settingsSection: 'privacy' }) } }, 'Change setting'));
   }
 
   private card(m: MessageDetail, formatted: { html: string; quoted: string | null }): HTMLElement {
@@ -194,14 +261,7 @@ export class Conversation {
     contextMenu(head, () => this.menuItems(m));
     if (m.flags.draft) card.append(draftBanner(m));
     if (m.remote_images_blocked) {
-      card.append(
-        h('div.banner',
-          icon('image', 16),
-          h('span', 'Remote images are hidden to protect your privacy.'),
-          h('button.link', { title: 'Load remote images for this message only', on: { click: () => void this.loadImages(m, false, card) } }, 'Show once'),
-          h('button.link', { title: 'Always load remote images from this sender', on: { click: () => void this.loadImages(m, true, card) } }, `Always for ${m.from?.email ?? 'sender'}`),
-          h('button.link', { title: 'Open the remote images setting in Privacy', on: { click: () => store.set({ view: 'settings', settingsSection: 'privacy' }) } }, 'Change setting')),
-      );
+      card.append(this.imagesBanner(m, (fresh) => card.replaceWith(this.card(fresh, stripHtmlQuotes(fresh.html_body ?? '')))));
     }
     const warned = warnings(m);
     if (warned) card.append(warned);
@@ -228,12 +288,12 @@ export class Conversation {
     return !!this.opts.spam || !!m.warnings?.length;
   }
 
-  private async loadImages(m: MessageDetail, always: boolean, card: HTMLElement) {
+  private async loadImages(m: MessageDetail, always: boolean, redraw: (fresh: MessageDetail) => void) {
     try {
       const fresh = await api.loadRemoteImages(m.id, always);
       const i = this.thread.messages.findIndex((x) => x.id === m.id);
       if (i >= 0) this.thread.messages[i] = fresh;
-      card.replaceWith(this.card(fresh, stripHtmlQuotes(fresh.html_body ?? '')));
+      redraw(fresh);
     } catch (e) {
       errorToast(e);
     }

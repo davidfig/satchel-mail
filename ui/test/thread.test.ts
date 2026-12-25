@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import { DOMParser } from 'linkedom';
-import { findDeceptiveLink, latestFromOthers, followHref, followTarget, linkScheme, looksDesigned, messageParts, planFold, routeLinks, stripHtmlQuotes, threadMarkdown, trimUrl } from '../src/lib/thread.ts';
+import { findDeceptiveLink, latestFromOthers, followHref, followTarget, linkScheme, looksDesigned, looksAsSent, messageParts, planFold, routeLinks, splitForward, splitReply, splitTextForward, splitTextReply, stripHtmlQuotes, threadMarkdown, trimUrl } from '../src/lib/thread.ts';
 import type { MessageDetail } from '../src/types/index.ts';
 
 globalThis.DOMParser = DOMParser as unknown as typeof globalThis.DOMParser;
@@ -137,6 +137,196 @@ describe('stripHtmlQuotes', () => {
     assert.ok(r.html.includes('See inline.'));
     assert.ok(!r.html.includes('Answer 1.'));
     assert.ok(!r.html.includes('Thanks'));
+  });
+});
+
+/** What Satchel sends when you forward (crates/mime/src/original.rs): nothing marks it but its first line. */
+const satchelForward = (note: string, original: string) =>
+  `${note}<br><div><div>---------- Forwarded message ---------</div><div>From: Carol</div><div>Date: Fri</div><div>Subject: Budget</div></div><br><div><div class="satchel-original">${original}</div></div>`;
+const TABLE = '<table><tr><td>Design</td></tr></table>';
+
+describe('splitForward', () => {
+  test('a note above a Satchel forward is apart from the original, which keeps its look', () => {
+    const f = splitForward('<style>.satchel-original p{color:red}</style>' + satchelForward('<div>Can you <b>check</b>?</div>', TABLE), 'Fwd: Budget');
+    assert.ok(f);
+    assert.match(f.note, /Can you <b>check<\/b>\?/);
+    assert.doesNotMatch(f.note, /Forwarded|Design/);
+    assert.match(f.original, /^<style>.*Forwarded message.*From: Carol.*<table>.*Design/s);
+    assert.doesNotMatch(f.original, /check/);
+  });
+
+  test('no note, nothing to split', () => {
+    assert.equal(splitForward(satchelForward('', TABLE), 'Fwd: Budget'), null);
+    assert.equal(splitForward(satchelForward('<div><br></div>', TABLE), 'Fwd: Budget'), null);
+  });
+
+  test('a picture alone is a note', () => {
+    assert.match(splitForward(satchelForward('<div><img src="data:image/png;base64,UE5H"></div>', '<p>Hi</p>'))!.note, /<img/);
+  });
+
+  test('history inside the original stays with it', () => {
+    const f = splitForward(satchelForward('<div>FYI</div>', '<p>Newest</p><div class="gmail_quote"><div class="gmail_attr">On Mon, Bob wrote:</div><blockquote type="cite">Oldest</blockquote></div>'))!;
+    assert.doesNotMatch(f.note, /Newest|Oldest/);
+    assert.match(f.original, /Newest.*Oldest/s);
+  });
+
+  test('forwards from Gmail, Apple Mail and Outlook', () => {
+    for (const [html, subject] of [
+      ['<div>FYI</div><div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Bob</div><div>Original</div></div>', 'Fwd: Hi'],
+      ['<div>FYI</div><blockquote type="cite"><div>Begin forwarded message:</div><div>Original</div></blockquote>', 'Fwd: Hi'],
+      ['<div>FYI</div><div id="divRplyFwdMsg">From: Bob</div><div>Original</div>', 'FW: Hi'],
+    ]) {
+      const f = splitForward(html, subject);
+      assert.ok(f, html);
+      assert.match(f.note, /FYI/);
+      assert.match(f.original, /Original/);
+    }
+  });
+
+  test('replies are not forwards, even to one', () => {
+    assert.equal(splitForward('<div>Yes</div><div class="gmail_quote"><div class="gmail_attr">On Mon, Bob wrote:</div><blockquote class="gmail_quote">' + satchelForward('<div>FYI</div>', TABLE) + '</blockquote></div>', 'Re: Fwd: Budget'), null);
+    assert.equal(splitForward('<div>Yes</div><div>On Mon, Bob wrote:</div>' + satchelForward('<div>FYI</div>', TABLE), 'Re: Fwd: Budget'), null);
+    assert.equal(splitForward('<div>The line says ---------- Forwarded message ---------</div>'), null);
+    assert.equal(splitForward('<div>Hi</div>', 'Fwd: Hi'), null);
+  });
+});
+
+describe('splitForward, from review', () => {
+  test('a long run of dashes is not slow', () => {
+    const html = `<div>hi ${'-'.repeat(80_000)}</div>` + satchelForward('', '<p>o</p>');
+    const start = performance.now();
+    splitForward(html, 'Fwd: Hi');
+    assert.ok(performance.now() - start < 1000);
+  });
+  test('replies in other languages, or with a bare attribution, stay whole', () => {
+    const inner = satchelForward('<div>FYI</div>', TABLE);
+    assert.equal(splitForward(`<div>Ja</div><div><b>Von:</b> Bob<br><b>Betreff:</b> Fwd: B</div>${inner}`, 'AW: Fwd: B'), null);
+    assert.equal(splitForward(`<div>Ja</div>Am Mo schrieb Bob:<blockquote>${inner}</blockquote>`, 'Re: Fwd: B'), null);
+    assert.equal(splitForward(`Yes<br>On Mon, Bob wrote:<br>${inner}`), null);
+  });
+  test('iOS Mail puts its line with the note', () => {
+    const ios = (note: string) => `<div dir="ltr">${note}<br>Begin forwarded message:<br><br></div><blockquote type="cite">From: Bob</blockquote><blockquote type="cite">Original</blockquote>`;
+    assert.equal(splitForward(ios(''), 'Fwd: Hi'), null);
+    const f = splitForward(ios('FYI'), 'Fwd: Hi')!;
+    assert.match(f.note, /FYI/);
+    assert.doesNotMatch(f.note, /Begin/);
+    assert.match(f.original, /Begin forwarded message:.*Original/s);
+  });
+  test('iOS Mail, with a blank line before the quote', () => {
+    const f = splitForward('<p>FYI</p><p>Begin forwarded message:</p><br><blockquote type="cite">Original</blockquote>', 'Fwd: Hi')!;
+    assert.doesNotMatch(f.note, /Begin/);
+    assert.match(f.original, /Begin forwarded message:.*Original/s);
+  });
+  test('a note that quotes someone in passing is still a note', () => {
+    const note = 'On Monday Bob wrote: call Carol. See this.';
+    assert.match(splitForward(satchelForward(`<div>${note}</div>`, TABLE), 'Fwd: B')!.note, /call Carol/);
+    assert.equal(splitTextForward(`${note}\n\n---------- Forwarded message ---------\nFrom: C`)?.note, note);
+  });
+  test('what was forwarded never ends up in the note', () => {
+    const outlook = '<p>Newest</p><div id="divRplyFwdMsg">From: Al<br>Sent: x<br>Subject: B</div><div>Older</div>';
+    assert.equal(splitForward(satchelForward('<div>Yes<br>On Mon, Bob wrote:<br>FYI</div>', outlook), 'Fwd: B'), null);
+  });
+  test('plain replies to a forward stay whole', () => {
+    const fwd = 'FYI\n\n---------- Forwarded message ---------\nFrom: C\n\norig';
+    assert.equal(splitTextForward(`Yes\n\n________________________________\nFrom: Bob\nSent: Mon\nSubject: Fwd: x\n\n${fwd}`), null);
+    assert.equal(splitTextForward(`Yes\n\nOn Mon, Dec 1, 2026 at 1 PM Bob Long\n<bob@x.test> wrote:\n\n${fwd}`), null);
+    assert.equal(splitTextForward(`Ja\n\nAm Mo schrieb Bob:\n\n${fwd}`, 'AW: Fwd: x'), null);
+    assert.equal(splitTextForward('Hi\n-- Forwarded message handling is broken\nBye'), null);
+  });
+  test('answers told apart by colour keep it when a signature follows', () => {
+    const p = messageParts('<div>My answers are in red below.</div><div class="gmail_quote"><div class="gmail_attr">On Mon, Bob wrote:</div><blockquote class="gmail_quote">Lunch? <span style="color:red">Yes</span></blockquote></div><div>-- <br>Dave</div>');
+    assert.equal(looksAsSent(p.find((x) => x.quoted)!), true);
+  });
+});
+
+describe('splitTextForward', () => {
+  const FWD = '---------- Forwarded message ---------\nFrom: Bob\n\nLunch?';
+  test('a note above a plain forward', () => {
+    assert.deepEqual(splitTextForward(`FYI\n\n${FWD}\n`), { note: 'FYI', original: FWD });
+    assert.equal(splitTextForward('See this\n\nBegin forwarded message:\n\nFrom: Bob')?.note, 'See this');
+  });
+  test('not without a note, or in a reply to one', () => {
+    assert.equal(splitTextForward(`\n${FWD}`), null);
+    assert.equal(splitTextForward(`Yes\n\nOn Mon, Bob wrote:\n> FYI\n> ${FWD}`), null);
+    assert.equal(splitTextForward(`Yes\n\nOn Mon, Bob wrote:\n${FWD}`), null);
+    assert.equal(splitTextForward('Lunch?'), null);
+  });
+});
+
+describe('splitReply', () => {
+  const gmail = (note: string, original: string, after = '') => `<div>${note}</div><br><div class="gmail_quote"><div class="gmail_attr">On Mon, Bob wrote:</div><blockquote type="cite" class="gmail_quote">${original}</blockquote></div>${after}`;
+  test('what was typed is apart from the original, which keeps its look', () => {
+    const r = splitReply('<style>.a{color:red}</style>' + gmail('Yes, <b>Tuesday</b>.', '<h2 class="a">Cabin</h2>'), 'Re: Cabin')!;
+    assert.match(r.note, /<b>Tuesday<\/b>/);
+    assert.doesNotMatch(r.note, /Cabin|wrote/);
+    assert.match(r.original, /^<style>.*On Mon, Bob wrote:.*<h2 class="a">Cabin/s);
+    assert.doesNotMatch(r.original, /Tuesday/);
+    assert.equal(r.open, false);
+  });
+  test('it starts open when the text points to answers in it', () => {
+    assert.equal(splitReply(gmail('My answers are in red.', 'Lunch?'))!.open, true);
+  });
+  test('answers between or below the quotes stay beside them', () => {
+    assert.equal(splitReply(gmail('Hi', 'Lunch?', '<div>Yes</div>')), null);
+  });
+  test('not without anything typed, any history, or for a forward', () => {
+    assert.equal(splitReply(gmail('', 'Lunch?')), null);
+    assert.equal(splitReply('<div>Hi</div>'), null);
+    assert.equal(splitReply(satchelForward('<div>FYI</div>', TABLE), 'Fwd: B'), null);
+  });
+  test('an Outlook reply to a Gmail thread is cut at Outlook’s header, not the older quote', () => {
+    const html = (note: string) => `${note}<div><div style="border-top:solid"><p><b>From:</b> Bob<br><b>Sent:</b> Mon<br><b>To:</b> Me<br><b>Subject:</b> x</p></div></div><p>Bob text</p><div class="gmail_quote"><div class="gmail_attr">On Sun, Me wrote:</div><blockquote class="gmail_quote">Oldest</blockquote></div>`;
+    const r = splitReply(html('<p>My answer</p>'), 'RE: x')!;
+    assert.match(r.note, /My answer/);
+    assert.doesNotMatch(r.note, /Bob/);
+    assert.match(r.original, /From:.*Bob text.*Oldest/s);
+    const f = splitForward(html('<p>FYI</p>'), 'FW: x')!;
+    assert.doesNotMatch(f.note, /Bob/);
+    assert.match(f.original, /Bob text.*Oldest/s);
+  });
+  test('an unmarked forward inside a reply is not taken for what was typed', () => {
+    assert.equal(splitReply(`<div>Ja</div><div>Am Mo schrieb Bob:</div>${satchelForward('<div>FYI</div>', '<p>Newest</p><div id="divRplyFwdMsg">From: Al<br>Subject: B</div><div>Older</div>')}`, 'AW: Fwd: B'), null);
+  });
+});
+
+describe('splitTextReply', () => {
+  test('the original loses one level of quoting', () => {
+    assert.deepEqual(splitTextReply('Yes\n\nOn Mon, Bob wrote:\n> Lunch?\n>\n> > Older\n'), { note: 'Yes', original: 'On Mon, Bob wrote:\n\nLunch?\n\n> Older', open: false });
+  });
+  test('an attribution over two lines goes with the original', () => {
+    const r = splitTextReply('Yes\n\nOn Mon, Dec 1, 2026 at 1 PM Bob Long\n<bob@x.test> wrote:\n\n> Lunch?')!;
+    assert.equal(r.note, 'Yes');
+    assert.match(r.original, /^On Mon.*wrote:\n\nLunch\?$/s);
+    assert.equal(splitTextReply('Yes\n\nOn Mon, Dec 1, 2026 at 1 PM Bob\nLong wrote:\n> Lunch?')!.note, 'Yes');
+  });
+  test('answers between or below the quotes stay beside them', () => {
+    assert.equal(splitTextReply('Hi\n\nOn Mon, Bob wrote:\n> Lunch?\nYes\n> Where?'), null);
+    assert.equal(splitTextReply('Hi\n> Lunch?\nYes'), null);
+  });
+  test('a typed line starting with "On" is never taken for the attribution', () => {
+    for (const typed of ['Hi Bob,\n\nOn Tuesday I can come at noon.\n', 'Hi\n\nOn second thought, no.']) {
+      const r = splitTextReply(`${typed}\nBob Long wrote:\n> Lunch?`)!;
+      assert.equal(r.note, typed.trim());
+      assert.match(r.original, /^Bob Long wrote:/);
+    }
+  });
+  test('not without anything typed, or any quote', () => {
+    assert.equal(splitTextReply('On Mon, Bob wrote:\n> Lunch?'), null);
+    assert.equal(splitTextReply('Lunch?'), null);
+  });
+});
+
+describe('looksAsSent', () => {
+  const quoted = (note: string, original: string) => messageParts(`<div>${note}</div><div class="gmail_quote"><div class="gmail_attr">On Mon, Bob wrote:</div><blockquote type="cite">${original}</blockquote></div>`)[1];
+  test('a simple original is drawn like the bubble around it', () => {
+    assert.equal(looksAsSent(quoted('Yes', '<h2 style="color:red">Cabin</h2><p>Hi <img src="a"></p><ul><li>Lake</li></ul>')), false);
+  });
+  test('a designed one keeps its look', () => {
+    assert.equal(looksAsSent(quoted('Yes', TABLE)), true);
+    assert.equal(looksAsSent(quoted('Yes', '<img src="a"><img src="b">')), true);
+  });
+  test('so does one with answers told apart by colour', () => {
+    assert.equal(looksAsSent(quoted('My answers are in red.', '<p>Lunch? <span style="color:red">Yes</span></p>')), true);
   });
 });
 

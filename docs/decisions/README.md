@@ -100,4 +100,5 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0093 | [One rule for what counts as an attachment](0093-one-rule-for-attachments.md) | Accepted; pictures in forwards changed by 0094 |
 | 0094 | [Replies and forwards keep the original as it looks](0094-originals-go-out-as-they-look.md) | Accepted |
 | 0095 | [A small formatting editor, built on ProseMirror](0095-a-small-formatting-editor.md) | Accepted |
-| 0096 | [Bubbles show formatting](0096-bubbles-show-formatting.md) | Accepted |
+| 0096 | [Bubbles show formatting](0096-bubbles-show-formatting.md) | Accepted; quoted history and forwards changed by 0097 |
+| 0097 | [What was typed is a bubble, with the original below it](0097-originals-below-the-bubble.md) | Accepted |

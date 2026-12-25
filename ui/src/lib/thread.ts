@@ -65,8 +65,12 @@ export function looksDesigned(html: string): boolean {
  * Thunderbird and Yahoo markers. `quoted` is the original, for "show quoted text".
  */
 export function stripHtmlQuotes(html: string): { html: string; quoted: string | null } {
+  return stripFrom(html, quoteMarker);
+}
+
+function stripFrom(html: string, marker: (doc: Document) => Element | null): { html: string; quoted: string | null } {
   const doc = parse(html);
-  const cut = quoteMarker(doc);
+  const cut = marker(doc);
   if (!cut) return { html, quoted: null };
   removeFrom(historyStart(cut), doc.body);
   if (!doc.body.textContent?.trim() && !doc.body.querySelector('img')) return { html, quoted: null };
@@ -80,14 +84,60 @@ function parse(html: string): Document {
 
 /** The first thing a mail client marked as quoted history. */
 function quoteMarker(doc: Document): Element | null {
-  return doc.querySelector('.gmail_quote, #appendonsend, #divRplyFwdMsg, .moz-cite-prefix, .yahoo_quoted, div[id^="yahoo_quoted"], blockquote[type="cite"]') ??
-    outlookHeader(doc);
+  return firstOf(doc.querySelector('.gmail_quote, #appendonsend, #divRplyFwdMsg, .moz-cite-prefix, .yahoo_quoted, div[id^="yahoo_quoted"], blockquote[type="cite"]'), outlookHeader(doc));
 }
 
-/** Apple Mail puts "On …, X wrote:" in the element just before the blockquote. */
+/** Whichever comes first in the document. One inside the other comes after it. */
+function firstOf(a: Element | null, b: Element | null): Element | null {
+  if (!a || !b) return a ?? b;
+  const FOLLOWING = 4;
+  return a.compareDocumentPosition(b) & FOLLOWING ? a : b;
+}
+
+/** The first line of what a forward passes on, where nothing else marks it: Satchel's
+ *  own forwards. Not in a reply, whose history may hold a forward. */
+function forwardLine(doc: Document, subject: string): Element | null {
+  const el = REPLY_SUBJECT.test(subject) ? null : findForwardLine(doc);
+  return el && !QUOTE_LINE.test(textBefore(el, doc.body)) ? el : null;
+}
+
+function findForwardLine(doc: Document): Element | null {
+  return [...doc.body.querySelectorAll('div, p, span')].find((el) => el.firstChild?.nodeType === 3 && FORWARD_LINE.test(el.firstChild.nodeValue ?? '')) ?? null;
+}
+
+/** The text before `el` in document order, in lines. */
+function textBefore(el: Element, root: Element): string {
+  const out: string[] = [];
+  for (let node: Element | null = el; node && node !== root; node = node.parentElement) {
+    for (let n = node.previousSibling; n; n = n.previousSibling) {
+      if (n.nodeType === 3) out.push(n.nodeValue ?? '');
+      else if (n.nodeType === 1 && (n as Element).tagName !== 'STYLE') out.push((n as Element).innerHTML.replace(/<(br|\/div|\/p)\b[^>]*>/gi, '\n').replace(/<[^>]*>/g, ''));
+    }
+  }
+  return out.reverse().join('\n');
+}
+
+/** Where a message's history starts: what a mail client marked, or a forward's first line if that's sooner. */
+function historyMarker(doc: Document, subject: string): Element | null {
+  return firstOf(quoteMarker(doc), forwardLine(doc, subject));
+}
+
+/** Apple Mail puts "On …, X wrote:" in the element just before the blockquote, and iOS Mail
+ *  "Begin forwarded message:" at the end of the note, from where it's moved out. */
 function historyStart(cut: Element): Element {
   const before = cut.previousElementSibling;
-  return before && (before.tagName === 'HR' || isAttributionBlock(before)) ? before : cut;
+  if (!before) return cut;
+  let above = before;
+  while (isBlank(above) && above.previousElementSibling) above = above.previousElementSibling;
+  const line = cut.tagName === 'BLOCKQUOTE' && [...above.childNodes].find((n) => n.nodeType === 3 && /^\s*Begin forwarded message:\s*$/i.test(n.nodeValue ?? ''));
+  if (line) {
+    const box = above.ownerDocument.createElement('div');
+    while (line.nextSibling) box.prepend(above.lastChild!);
+    box.prepend(line);
+    above.after(box);
+    return box;
+  }
+  return before.tagName === 'HR' || isAttributionBlock(before) ? before : cut;
 }
 
 /** Whether all of `el` is an "On …, X wrote:" line, not an answer above one ("On my way!<br>On …, X wrote:"). */
@@ -104,13 +154,23 @@ export interface MessagePart {
   quoted: boolean;
   /** Quoted, but meant to be seen: a forwarded message, or one with answers in it. */
   open?: boolean;
+  /** What a forward passes on. */
+  forward?: boolean;
+  /** The text above points to answers in it, which may be told apart only by colour. */
+  answers?: boolean;
 }
 
+const FORWARD_LINE = /^\s*-{2,} ?Forwarded message ?-{2,}\s*$/i;
 const FORWARD = /^\s*(-{2,} ?Forwarded message|Begin forwarded message:)/i;
+/** A reply's subject, in the languages Outlook and others write it. */
+const REPLY_SUBJECT = /^\s*(re|aw|sv|antw|odp|rif|res|vs)\s*(\[\d+\])?\s*:/i;
+/** "On …, X wrote:" at the end of a line, though it may start on the one before. */
+const QUOTE_LINE = /\bOn .{1,300}?wrote:[ \t\u00a0]*$/ms;
 /** Outlook marks replies and forwards alike, so only the subject tells ("WG", "TR", "RV" and "ENC" are its other languages). */
 const FORWARD_SUBJECT = /^\s*(fwd?|wg|tr|rv|enc)\s*:/i;
 /** "See my answers below", "in red": Outlook doesn't mark where those are. */
-const POINTS_DOWN = /\b(below|in-?line|in (red|blue|green|bold))\b/i;
+const POINTS_DOWN = /\b(below|in-?line|in (red|blue|green|purple|pink|orange|bold|colou?r))\b/i;
+const pointsDown = (html: string) => POINTS_DOWN.test(html.replace(/<style\b[\s\S]*?<\/style>/gi, '').replace(/<[^>]*>/g, ' '));
 
 /** A quoted passage this short, between two answers, is shown: it's the question. */
 const SHORT_QUOTE = 300;
@@ -123,17 +183,81 @@ const MAX_QUOTE_DEPTH = 100;
  *  quoted, in order. Answers below or between the quotes stay in view. */
 export function messageParts(html: string, subject = ''): MessagePart[] {
   const doc = parse(html);
-  const cut = quoteMarker(doc);
+  const cut = historyMarker(doc, subject);
   if (!cut) return [{ html, quoted: false }];
   if (answersPastQuote(cut, doc.body)) return interleaved(doc) ?? [{ html, quoted: false }];
-  const own = stripHtmlQuotes(html);
+  const own = stripFrom(html, (d) => historyMarker(d, subject));
   if (own.quoted === null) return [{ html, quoted: false }];
   // Its styles may sit above the history, so they're kept with it.
   const styles = takeStyles(doc);
   removeBefore(historyStart(cut), doc.body);
   const history = doc.body.textContent ?? '';
-  const open = FORWARD.test(history) || (FORWARD_SUBJECT.test(subject) && !isQuoteLine(history)) || POINTS_DOWN.test(own.html.replace(/<style\b[\s\S]*?<\/style>/gi, '').replace(/<[^>]*>/g, ' '));
-  return [{ html: own.html, quoted: false }, { html: styles + doc.body.innerHTML, quoted: true, open }];
+  const forward = FORWARD.test(history) || (FORWARD_SUBJECT.test(subject) && !isQuoteLine(history));
+  const answers = !forward && pointsDown(own.html);
+  return [{ html: own.html, quoted: false }, { html: styles + doc.body.innerHTML, quoted: true, open: forward || answers, forward, answers }];
+}
+
+/** Whether quoted history needs the look it came with, or can be drawn like the bubble it's in. */
+export function looksAsSent(part: MessagePart): boolean {
+  return !!part.answers || looksDesigned(part.html);
+}
+
+export interface Forward {
+  note: string;
+  original: string;
+}
+
+/** A forward's note and what it passes on, from (already sanitized) HTML, or null without a note above it. */
+export function splitForward(html: string, subject = ''): Forward | null {
+  if (!FORWARD_SUBJECT.test(subject) && !/Forwarded message|Begin forwarded message:/i.test(html)) return null;
+  const [note, original, ...rest] = messageParts(html, subject);
+  // A note with a forward's first line in it was cut too late, inside what was forwarded.
+  return !note.quoted && original?.forward && !rest.length && !findForwardLine(parse(note.html)) ? { note: note.html, original: original.html } : null;
+}
+
+export interface Reply extends Forward {
+  /** The note points to answers in the original. */
+  open: boolean;
+}
+
+/** A reply's own text and the original below it, or null if there's only one, or answers between or below the quotes. */
+export function splitReply(html: string, subject = ''): Reply | null {
+  const [note, original, ...rest] = messageParts(html, subject);
+  if (note.quoted || !original?.quoted || original.forward || rest.length || findForwardLine(parse(note.html))) return null;
+  return { note: note.html, original: original.html, open: !!original.answers };
+}
+
+/** The same for plain text. The original loses its ">". */
+export function splitTextReply(text: string): Reply | null {
+  const lines = text.replace(/\r\n?/g, '\n').trimEnd().split('\n');
+  const quote = lines.findIndex((l) => l.startsWith('>'));
+  if (quote < 0 || lines.slice(quote).some((l) => l.trim() && !l.startsWith('>'))) return null;
+  // The attribution above it, which may take up to three lines.
+  let end = quote;
+  while (end > 0 && !lines[end - 1].trim()) end--;
+  let start = quote;
+  for (let n = 1; start === quote && n <= 3 && n <= end && lines[end - n].trim(); n++) {
+    // One that goes on over the next line has a date in it; "On second thought, no." was typed.
+    const typed = n > 1 && (!/\d/.test(lines[end - n]) || /[.!?]\s*$/.test(lines[end - n]));
+    if (!typed && isAttribution(lines.slice(end - n, end).join(' '))) start = end - n;
+  }
+  if (start === quote && end && /\bwrote:\s*$/.test(lines[end - 1])) start = end - 1;
+  const note = lines.slice(0, start).join('\n').trim();
+  if (!note) return null;
+  const quoted = lines.slice(quote).map((l) => l.replace(/^> ?/, '')).join('\n').trim();
+  return { note, original: start < quote ? `${lines.slice(start, end).join('\n')}\n\n${quoted}` : quoted, open: false };
+}
+
+/** `splitForward` for plain text. */
+export function splitTextForward(text: string, subject = ''): Forward | null {
+  if (REPLY_SUBJECT.test(subject)) return null;
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const starts = (l: string) => FORWARD_LINE.test(l) || /^\s*Begin forwarded message:\s*$/i.test(l);
+  // A quote, or Outlook's header or the rule above it, first: a reply with a forward in its history.
+  const at = lines.findIndex((l) => starts(l) || isAttribution(l) || l.startsWith('>') || /^(_{10,}\s*$|From: )/.test(l));
+  if (at < 0 || !starts(lines[at]) || QUOTE_LINE.test(lines.slice(0, at).join('\n'))) return null;
+  const note = lines.slice(0, at).join('\n').trim();
+  return note ? { note, original: lines.slice(at).join('\n').trim() } : null;
 }
 
 /** History that opens with "On …, X wrote:" is a reply's, whatever the subject. */
@@ -203,12 +327,13 @@ function interleaved(doc: Document): MessagePart[] | null {
   };
   walk(doc.body, []);
   if (parts.length > MAX_PARTS) return null;
+  const answers = parts.some((p) => !p.quoted && pointsDown(p.box.innerHTML));
   return parts
     .filter((p) => !isBlank(p.box))
     .map((p, i, all) => {
       const text = (p.box.textContent ?? '').trim();
       const fold = p.quoted && (p.attributed || i === all.length - 1 || text.length > SHORT_QUOTE);
-      return { html: (fold ? styles : '') + p.box.innerHTML, quoted: fold, open: fold && FORWARD.test(text) };
+      return { html: (fold ? styles : '') + p.box.innerHTML, quoted: fold, open: fold && FORWARD.test(text), answers: fold && answers };
     });
 }
 
