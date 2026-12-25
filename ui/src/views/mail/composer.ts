@@ -1,6 +1,7 @@
 // Message composer (new, reply, forward, AI-proposed drafts).
 
 import { api } from '../../api';
+import { imeKey } from '../../lib/combobox';
 import { h, icon } from '../../lib/dom';
 import { type Dropped, dropZone } from '../../lib/drop';
 import { formatAddress, parseAddresses } from '../../lib/format';
@@ -260,6 +261,9 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     closes++;
     saver.stop();
     editor.destroy();
+    // Removing a focused field doesn't blur it everywhere, and its
+    // suggestions close on blur.
+    if (panel.contains(document.activeElement)) (document.activeElement as HTMLElement).blur();
     panel.remove();
     document.removeEventListener('keydown', onKey, true);
     open = null;
@@ -350,6 +354,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
       e.stopPropagation();
       return;
     }
+    if (imeKey(e)) return;
     // Only from the composer (or nowhere in particular): Cmd+Enter in another
     // text box, like the inline reply, belongs to that box.
     const focus = document.activeElement;
@@ -357,7 +362,8 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && here) {
       e.preventDefault();
       void send();
-    } else if (e.key === 'Escape' && panel.contains(document.activeElement)) {
+    } else if (e.key === 'Escape' && panel.contains(document.activeElement) && !document.querySelector('.menu')) {
+      // An open menu or suggestion list closes first.
       e.preventDefault();
       void leave();
     }

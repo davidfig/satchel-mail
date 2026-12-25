@@ -12,9 +12,6 @@
 .field-input { flex: 1; position: relative; }
 .field-input input, .field-input select { border: none; background: transparent; padding: 9px 0; border-radius: 0; }
 .field-input input:focus-visible, .field-input select:focus-visible { outline: none; }
-.suggest { position: absolute; left: 0; right: 0; top: 100%; z-index: 5; background: var(--panel); border-radius: 8px; box-shadow: var(--shadow); overflow: hidden; }
-.suggest:empty { display: none; }
-.suggest-item { width: 100%; border: none; border-radius: 0; justify-content: flex-start; height: 32px; }
 /* The text and the message it answers scroll as one. */
 .composer-scroll { flex: 1; min-height: 0; overflow-y: auto; cursor: text; }
 .composer .body { padding: 14px 16px; font-size: 14px; line-height: 1.5; min-height: 84px; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-ligatures: none; }

@@ -84,32 +84,38 @@ export function relativeShort(iso: string | null): string {
   return `${Math.floor(s / 86400)}d`;
 }
 
-/** Split an address list on commas, semicolons and newlines, except inside
- *  quotes or angle brackets. A piece with no address in it followed by a
- *  "Name <address>" piece is a display name that was split at a comma
- *  (Doe, John <john@x>), so they join. */
-function splitAddressList(s: string): string[] {
-  const parts: string[] = [];
-  let cur = '';
+/** Where an address list's commas, semicolons and newlines are, except those
+ *  inside quotes or angle brackets. */
+function separators(s: string): number[] {
+  const at: number[] = [];
   let quoted = false;
   let angle = false;
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (quoted && c === '\\' && i + 1 < s.length) {
-      cur += c + s[++i];
+      i++;
       continue;
     }
     if (c === '"' && !angle) quoted = !quoted;
     else if (c === '<' && !quoted) angle = true;
     else if (c === '>' && !quoted) angle = false;
-    else if (!quoted && !angle && (c === ',' || c === ';' || c === '\n')) {
-      parts.push(cur);
-      cur = '';
-      continue;
-    }
-    cur += c;
+    else if (!quoted && !angle && (c === ',' || c === ';' || c === '\n')) at.push(i);
   }
-  parts.push(cur);
+  return at;
+}
+
+/** The piece of an address list around `caret`, between its separators. */
+export function addressAt(s: string, caret: number): { start: number; end: number } {
+  const at = separators(s);
+  return { start: (at.filter((i) => i < caret).pop() ?? -1) + 1, end: at.find((i) => i >= caret) ?? s.length };
+}
+
+/** Split an address list at its separators. A piece with no address in it
+ *  followed by a "Name <address>" piece is a display name that was split at a
+ *  comma (Doe, John <john@x>), so they join. */
+function splitAddressList(s: string): string[] {
+  const at = separators(s);
+  const parts = [...at, s.length].map((end, i) => s.slice(i ? at[i - 1] + 1 : 0, end));
   const out: string[] = [];
   let pending = '';
   for (const p of parts) {
