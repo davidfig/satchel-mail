@@ -170,6 +170,14 @@ impl Engine {
                 self.trash(&message_ids, &caller.actor())?;
                 ok(json!({ "ok": true, "undo": undo }))
             }
+            Command::TrashDrafts { thread_ids } => {
+                self.require_user(caller)?;
+                self.require_full()?;
+                let drafts = self.drafts_in(&thread_ids)?;
+                let undo = self.placements_of(&drafts)?;
+                self.trash_only(&drafts, &caller.actor())?;
+                ok(json!({ "ok": true, "undo": undo }))
+            }
             Command::Restore { placements } => {
                 self.require_full()?;
                 self.restore(&placements, &caller.actor())?;

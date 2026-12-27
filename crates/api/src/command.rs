@@ -78,6 +78,9 @@ pub enum Command {
     Move { message_ids: Vec<Id>, mailbox_id: Id },
     Archive { message_ids: Vec<Id> },
     Trash { message_ids: Vec<Id> },
+    /// Move the drafts in these conversations to Trash, and nothing else in
+    /// them: what Delete does in Drafts (0101). Returns {ok, undo}, as Trash does.
+    TrashDrafts { thread_ids: Vec<Id> },
     /// Put messages back where they were filed: undoes Move, Archive or
     /// Trash. Messages deleted for good since are skipped.
     Restore { placements: Vec<Placement> },

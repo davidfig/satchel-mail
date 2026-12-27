@@ -111,6 +111,15 @@ function onlyInTrash(t: ThreadSummary): boolean {
   return roles.includes('trash') && roles.every((r) => r === 'trash' || r === 'drafts');
 }
 
+/** Whether Delete takes only the drafts: in Drafts, where a row stands for the
+ *  draft and not the mail it answers (0101). */
+function onlyDrafts(threads: ThreadSummary[]): boolean {
+  const s = store.state.source;
+  const role = s.kind === 'role' ? s.role : s.kind === 'mailbox' ? store.mailbox(s.mailbox_id)?.role : undefined;
+  // One opened from elsewhere (Review) may have no draft.
+  return role === 'drafts' && threads.every((t) => t.mailbox_ids.some((m) => store.mailbox(m)?.role === 'drafts'));
+}
+
 /** Actions that take conversations out of the current list, and their toasts. */
 const MOVED: Partial<Record<Action, string>> = { archive: 'Archived', trash: 'Moved to Trash', spam: 'Marked as spam.', not_spam: 'Moved to Inbox.', block: 'Deleted.' };
 
@@ -118,16 +127,20 @@ export async function act(view: MailView, kind: Action, threads = view.targetThr
   if (!threads.length) return;
   const moved = MOVED[kind];
   // Deleting from Trash is for good: nothing to undo.
-  const forever = kind === 'trash' && threads.every(onlyInTrash);
+  const drafts = kind === 'trash' && onlyDrafts(threads);
+  const forever = kind === 'trash' && !drafts && threads.every(onlyInTrash);
   if (forever && !(await confirmDialog('Delete forever?', 'These messages will be permanently deleted.', 'Delete', true))) return;
   const openId = [store.state.selectedThread, view.openThread?.thread_id].find((id) => id && threads.some((t) => t.thread_id === id));
   const back = { id: openId ?? threads[0].thread_id, open: !!openId };
   // Starts reading the open thread's ids synchronously, before removeNow closes it.
-  const write = send(kind, kind === 'unread' ? unreadIds(view, threads) : view.messageIds(threads));
+  const write = drafts
+    ? api.trashDrafts(threads.map((t) => t.thread_id)).then(({ undo }) => ({ note: '', undo }))
+    : send(kind, kind === 'unread' ? unreadIds(view, threads) : view.messageIds(threads));
   if (moved) removeNow(view, threads, write);
   try {
     const { note, undo } = await write;
-    if (moved && undo.length && !forever) undoable(moved + note, () => restore(view, undo, back), { done: 'Moved back', ms: note ? 6000 : undefined });
+    if (drafts && !undo.length) toast('Nothing was deleted: the draft is no longer in Drafts.');
+    else if (moved && undo.length && !forever) undoable(moved + note, () => restore(view, undo, back), { done: 'Moved back', ms: note ? 6000 : undefined });
     else if (moved) toast(moved + note, note ? { ms: 6000 } : {});
   } catch (e) {
     errorToast(e);

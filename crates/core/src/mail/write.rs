@@ -193,16 +193,39 @@ impl Engine {
     }
 
     /// Move messages to Trash, and delete for good the ones only there already.
-    /// A Gmail draft in Trash goes for good only if everything with it is in
-    /// Trash too: deleting its conversation from the Inbox offers Undo.
+    /// A draft in Trash goes for good only if everything with it is in Trash
+    /// too: deleting its conversation from the Inbox offers Undo.
     pub(crate) fn trash(&self, ids: &[String], actor: &str) -> Result<()> {
+        self.trash_only(&self.with_copies(ids)?, actor)
+    }
+
+    /// The conversations' messages in Drafts, as its list has them: not the
+    /// ones in Trash or Spam too, which would be deleted for good.
+    pub(crate) fn drafts_in(&self, thread_ids: &[String]) -> Result<Vec<String>> {
+        let roles: HashMap<String, MailboxRole> = self.store.list_mailboxes(None)?.into_iter().map(|m| (m.id, m.role)).collect();
+        let mut out = vec![];
+        for t in thread_ids {
+            for id in self.store.thread_message_ids(t)? {
+                let Some(r) = self.store.message_ref(&id)? else { continue };
+                let filed = |role: MailboxRole| r.mailboxes.iter().any(|(m, _, _)| roles.get(m) == Some(&role));
+                if filed(MailboxRole::Drafts) && !filed(MailboxRole::Trash) && !filed(MailboxRole::Junk) && !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// [`Self::trash`] for just these messages, leaving their copies alone: a
+    /// draft that was sent can still have the sent message as its copy.
+    pub(crate) fn trash_only(&self, ids: &[String], actor: &str) -> Result<()> {
         let mut groups = vec![];
         let mut all_in_trash = true;
-        for (account, refs) in self.group_by_account(&self.with_copies(ids)?)? {
+        for (account, refs) in self.group_by_account(ids)? {
             let trash = self.store.mailbox_by_role(&account, MailboxRole::Trash)?.ok_or_else(|| invalid("this account has no Trash folder"))?;
             let drafts = self.label_kept_in_trash(&account)?;
             let folder = std::slice::from_ref(&trash.id);
-            let (in_trash, rest): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(|r| only_in(r, folder, None));
+            let (in_trash, rest): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(|r| !r.flags.draft && only_in(r, folder, None));
             let (trashed_drafts, elsewhere): (Vec<MessageRef>, Vec<MessageRef>) = rest.into_iter().partition(|r| only_in(r, folder, drafts.as_ref()));
             all_in_trash &= elsewhere.is_empty();
             groups.push((account, trash, in_trash, trashed_drafts, elsewhere));

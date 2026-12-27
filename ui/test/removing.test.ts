@@ -60,6 +60,7 @@ function fakeServer(ids: string[]) {
   });
   a.trash = write;
   a.archive = write;
+  a.trashDrafts = write;
   a.markSpam = async () => ({ senders: [], also_moved: 0, invites_removed: 0 });
 }
 
@@ -302,5 +303,58 @@ describe('deleting a Gmail draft, which keeps its Drafts label in Trash', () => 
   });
   test('a conversation also filed elsewhere is not deleted for good', async () => {
     assert.equal(await asks(['t', 's']), false);
+  });
+});
+
+describe('Delete on a conversation with a reply draft', () => {
+  const boxes = [['i', 'inbox'], ['d', 'drafts'], ['t', 'trash']].map(([id, role]) => ({ id, role, account_id: 'g', name: id }));
+  /** Deletes a conversation of received mail and a draft while listing `source`. */
+  const calls = async (source: unknown, mailbox_ids: string[]) => {
+    store.state.source = source as never;
+    store.state.mailboxes = boxes as never;
+    fakeServer([]);
+    const made: [string, string[]][] = [];
+    const a = api as unknown as Record<string, unknown>;
+    a.getThread = async (id: string) => ({ thread_id: id, messages: [{ id: 'received' }, { id: 'draft' }] });
+    for (const name of ['trash', 'trashDrafts']) a[name] = async (ids: string[]) => { made.push([name, ids]); return { ok: true, undo: [] }; };
+    const view = await viewOf(null, 0);
+    // Not awaited: a question nobody answers would hang the test.
+    void act(view as never, 'trash', [{ ...row('a'), mailbox_ids }]);
+    await settle();
+    return made;
+  };
+  const DRAFTS = { kind: 'role', role: 'drafts', label: 'Drafts' };
+
+  test('in Drafts takes only the draft', async () => {
+    assert.deepEqual(await calls(DRAFTS, ['i', 'd']), [['trashDrafts', ['a']]]);
+    assert.deepEqual(await calls({ kind: 'mailbox', mailbox_id: 'd', label: 'Drafts' }, ['i', 'd']), [['trashDrafts', ['a']]]);
+  });
+  test('in Drafts never asks to delete forever, even when the rest is in Trash', async () => {
+    assert.deepEqual(await calls(DRAFTS, ['t', 'd']), [['trashDrafts', ['a']]]);
+    assert.equal(dom.document.querySelector('.modal'), null);
+  });
+  test('in Drafts offers Undo, or says so when no draft was there', async () => {
+    const toastAfter = async (undo: unknown[]) => {
+      store.state.source = DRAFTS as never;
+      store.state.mailboxes = boxes as never;
+      fakeServer(['a']);
+      (api as unknown as Record<string, unknown>).trashDrafts = async () => ({ ok: true, undo });
+      dom.document.querySelectorAll('.toast [aria-label=Dismiss]').forEach((b) => b.dispatchEvent(new dom.Event('click', { bubbles: true })));
+      await act((await viewOf(null, 0)) as never, 'trash', [{ ...row('a'), mailbox_ids: ['i', 'd'] }]);
+      return [...dom.document.querySelectorAll('.toast')].map((t) => t.textContent).join();
+    };
+    assert.match(await toastAfter([{ message_id: 'draft', mailbox_ids: ['d'] }]), /Moved to Trash.*Undo/);
+    const none = await toastAfter([]);
+    assert.match(none, /Nothing was deleted/);
+    assert.doesNotMatch(none, /Moved to Trash|Undo/);
+  });
+  test('anywhere else takes the whole conversation', async () => {
+    const whole = [['trash', ['received', 'draft']]];
+    assert.deepEqual(await calls({ kind: 'role', role: 'inbox', label: 'Inbox' }, ['i', 'd']), whole);
+    assert.deepEqual(await calls({ kind: 'mailbox', mailbox_id: 'i', label: 'Inbox' }, ['i', 'd']), whole);
+    assert.deepEqual(await calls({ kind: 'search', query: 'in:drafts', label: 'Search' }, ['i', 'd']), whole);
+  });
+  test('on a conversation without a draft, opened while in Drafts, takes the conversation', async () => {
+    assert.deepEqual(await calls(DRAFTS, ['i']), [['trash', ['received', 'draft']]]);
   });
 });

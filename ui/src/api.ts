@@ -88,6 +88,8 @@ export const api = {
   move: (message_ids: Id[], mailbox_id: Id) => call<Moved>('move', { message_ids, mailbox_id }),
   archive: (message_ids: Id[]) => call<Moved>('archive', { message_ids }),
   trash: (message_ids: Id[]) => call<Moved>('trash', { message_ids }),
+  /** Moves only the drafts in these conversations to Trash (0101). */
+  trashDrafts: (thread_ids: Id[]) => call<Moved>('trash_drafts', { thread_ids }),
   /** Puts messages back where a move, archive or delete found them. */
   restore: (placements: Placement[]) => call('restore', { placements }),
   setLabels: (message_ids: Id[], add: Id[], remove: Id[]) => call('set_labels', { message_ids, add, remove }),

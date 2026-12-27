@@ -10,9 +10,14 @@ use crate::engine::Engine;
 impl Engine {
     /// Where the messages and their copies are filed now, for undo.
     pub(crate) fn placements(&self, ids: &[String]) -> Result<Vec<Placement>> {
+        self.placements_of(&self.with_copies(ids)?)
+    }
+
+    /// Where just these messages are filed now, for undo.
+    pub(crate) fn placements_of(&self, ids: &[String]) -> Result<Vec<Placement>> {
         let mut out = vec![];
-        for id in self.with_copies(ids)? {
-            if let Some(r) = self.store.message_ref(&id)? {
+        for id in ids {
+            if let Some(r) = self.store.message_ref(id)? {
                 out.push(Placement { message_id: r.id, mailbox_ids: r.mailboxes.into_iter().map(|(m, _, _)| m).collect() });
             }
         }
