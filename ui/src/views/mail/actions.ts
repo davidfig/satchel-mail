@@ -104,6 +104,13 @@ export function inSpam(view: MailView, threads = view.targetThreads()): boolean 
   return threads.length > 0 && threads.every((t) => isJunk(t.mailbox_ids));
 }
 
+/** Whether deleting it is for good. Gmail leaves the Drafts label on a draft
+ *  in Trash, so that doesn't count. The core checks each message itself. */
+function onlyInTrash(t: ThreadSummary): boolean {
+  const roles = t.mailbox_ids.map((m) => store.mailbox(m)?.role);
+  return roles.includes('trash') && roles.every((r) => r === 'trash' || r === 'drafts');
+}
+
 /** Actions that take conversations out of the current list, and their toasts. */
 const MOVED: Partial<Record<Action, string>> = { archive: 'Archived', trash: 'Moved to Trash', spam: 'Marked as spam.', not_spam: 'Moved to Inbox.', block: 'Deleted.' };
 
@@ -111,7 +118,7 @@ export async function act(view: MailView, kind: Action, threads = view.targetThr
   if (!threads.length) return;
   const moved = MOVED[kind];
   // Deleting from Trash is for good: nothing to undo.
-  const forever = kind === 'trash' && threads.every((t) => t.mailbox_ids.every((m) => store.mailbox(m)?.role === 'trash'));
+  const forever = kind === 'trash' && threads.every(onlyInTrash);
   if (forever && !(await confirmDialog('Delete forever?', 'These messages will be permanently deleted.', 'Delete', true))) return;
   const openId = [store.state.selectedThread, view.openThread?.thread_id].find((id) => id && threads.some((t) => t.thread_id === id));
   const back = { id: openId ?? threads[0].thread_id, open: !!openId };

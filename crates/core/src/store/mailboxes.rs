@@ -206,9 +206,13 @@ impl Store {
 
     pub fn recount_mailboxes(&self, account_id: &str) -> Result<()> {
         self.w(|c| {
+            // A Gmail draft in Trash or Spam still has the Drafts label, but
+            // Drafts doesn't list it, so its count (the badge) leaves it out.
             c.execute(
                 "UPDATE mailboxes SET
-                   total = (SELECT COUNT(*) FROM message_mailboxes mm WHERE mm.mailbox_id = mailboxes.id),
+                   total = (SELECT COUNT(*) FROM message_mailboxes mm WHERE mm.mailbox_id = mailboxes.id
+                            AND (mailboxes.role<>'drafts' OR NOT EXISTS (SELECT 1 FROM message_mailboxes o JOIN mailboxes b ON b.id=o.mailbox_id
+                                                                         WHERE o.message_id=mm.message_id AND b.role IN ('trash','junk')))),
                    unread = (SELECT COUNT(*) FROM message_mailboxes mm JOIN messages m ON m.id = mm.message_id WHERE mm.mailbox_id = mailboxes.id AND m.seen = 0)
                  WHERE account_id = ?",
                 [account_id],

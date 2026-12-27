@@ -12,6 +12,14 @@ use crate::error::{err, forbidden, not_found};
 use crate::provider::priority;
 use crate::store::{MsgCond, MsgTerm, Store, StoredMessage, ThreadFilter};
 
+/// Whether a mailbox's list leaves out what's also in Trash or Spam. Gmail
+/// keeps such a message's other labels, and hides it under them. A draft
+/// always keeps Drafts, so there too, or deleting one from the list doesn't
+/// take it off. Mail in a folder is in nothing else, so the rest skip the check.
+pub(crate) fn hides_trashed(role: MailboxRole) -> bool {
+    matches!(role, MailboxRole::Drafts | MailboxRole::Custom | MailboxRole::Sent | MailboxRole::Flagged | MailboxRole::Important | MailboxRole::All)
+}
+
 /// Add a search (the search box's language) to a filter. Unless it names a
 /// mailbox, or the filter already has one, Trash and Junk are left out.
 pub(crate) fn apply_search(store: &Store, f: &mut ThreadFilter, search: &str) -> Result<()> {
@@ -85,9 +93,7 @@ impl Engine {
             self.check_account(caller, &m.account_id, "mailbox")?;
             listed = Some(m.role);
         }
-        // Gmail keeps the other labels of a message in Trash or Spam, and hides it
-        // under them. Mail in a folder is in nothing else, so the rest skip the check.
-        f.exclude_trash_junk = listed.is_some_and(|r| matches!(r, MailboxRole::Custom | MailboxRole::Sent | MailboxRole::Flagged | MailboxRole::Important | MailboxRole::All));
+        f.exclude_trash_junk = listed.is_some_and(hides_trashed);
         let mut accounts = q.account_id.clone().map(|a| vec![a]);
         if let Some(allowed) = self.allowed_accounts(caller) {
             accounts = Some(match accounts {

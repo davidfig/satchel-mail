@@ -22,6 +22,7 @@ registerHooks({
 
 const dom = parseHTML('<!doctype html><html><body></body></html>');
 Object.assign(globalThis, { window: globalThis, document: dom.document, Node: dom.Node, Element: dom.Element, location: { origin: 'http://127.0.0.1', hash: '', search: '' } });
+globalThis.requestAnimationFrame ??= ((f: () => void) => setTimeout(f, 0)) as never;
 const { api } = await import('../src/api.ts');
 const { store } = await import('../src/state.ts');
 const { act } = await import('../src/views/mail/actions.ts');
@@ -273,5 +274,33 @@ describe('the reader moves on to the next conversation', () => {
     assert.equal(view.readerThread, null);
     await commit();
     await done;
+  });
+});
+
+describe('deleting a Gmail draft, which keeps its Drafts label in Trash', () => {
+  const box = (id: string, role: string) => ({ id, role, account_id: 'g', name: id });
+  /** Deletes a conversation in these mailboxes; whether it asked first. */
+  const asks = async (mailbox_ids: string[]) => {
+    store.state.mailboxes = [box('d', 'drafts'), box('t', 'trash'), box('s', 'sent')] as never;
+    fakeServer(['a']);
+    const view = await viewOf(null, 0);
+    const done = act(view as never, 'trash', [{ ...row('a'), mailbox_ids }]);
+    await settle();
+    const asked = writes.length === 0;
+    if (asked) dom.document.querySelector('.modal button.danger, .modal button.primary')!.dispatchEvent(new dom.Event('click', { bubbles: true }));
+    await commit();
+    await done;
+    return asked;
+  };
+
+  test('from Drafts moves it to Trash without asking', async () => {
+    assert.equal(await asks(['d']), false);
+  });
+  test('from Trash asks first, as it is for good', async () => {
+    assert.equal(await asks(['t', 'd']), true);
+    assert.equal(await asks(['t']), true);
+  });
+  test('a conversation also filed elsewhere is not deleted for good', async () => {
+    assert.equal(await asks(['t', 's']), false);
   });
 });

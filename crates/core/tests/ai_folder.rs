@@ -352,3 +352,18 @@ async fn folder_files_replace_and_withdraw_waiting_proposals() {
     engine.ingest_dropped_proposals().await;
     assert_eq!(status(&kept).await, ProposalStatus::Pending);
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gmail_draft_in_trash_is_not_in_the_drafts_index() {
+    let (engine, fake, _account, dir) = setup_labels().await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    for (rid, subject, labels) in [("d1", "Deleted draft", &["Drafts", "Trash"][..]), ("d2", "Live draft", &["Drafts"])] {
+        let labels: Vec<_> = labels.iter().map(|l| (l.to_string(), None)).collect();
+        ctx.put_raw_message(rid, None, &raw(rid, "Me <me@x.test>", subject, None), Flags { draft: true, seen: true, ..Default::default() }, &labels, None).unwrap();
+    }
+    engine.mirror_pass(true).unwrap();
+    let base = dir.path().join("mirror/mail/me@x.test");
+    let drafts = std::fs::read_to_string(base.join("Drafts.md")).unwrap();
+    assert!(drafts.contains("Live draft") && !drafts.contains("Deleted draft"), "{drafts}");
+    assert!(std::fs::read_to_string(base.join("Trash.md")).unwrap().contains("Deleted draft"));
+}

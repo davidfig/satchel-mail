@@ -49,6 +49,8 @@ pub struct Fake {
     pub drafts: Mutex<Vec<Vec<u8>>>,
     /// What is in the server's Drafts now, by remote id.
     pub server_drafts: Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+    /// Have an All Mail mailbox, like Gmail.
+    pub all_mail: std::sync::atomic::AtomicBool,
     /// Have syncs bring the server's drafts down.
     pub sync_drafts: std::sync::atomic::AtomicBool,
     /// Keep a draft upload in flight: the server has it, its answer hasn't come.
@@ -116,6 +118,7 @@ impl MailProvider for Fake {
             RemoteMailbox { remote_id: "Trash".into(), name: "Trash".into(), path: "Trash".into(), role: MailboxRole::Trash, is_label: false },
         ]
         .into_iter()
+        .chain(self.all_mail.load(std::sync::atomic::Ordering::Relaxed).then(|| RemoteMailbox { remote_id: "ALL".into(), name: "All Mail".into(), path: "All Mail".into(), role: MailboxRole::All, is_label: true }))
         .chain(self.folders.lock().unwrap().iter().map(|(id, name, path)| RemoteMailbox {
             remote_id: id.clone(),
             name: name.clone(),

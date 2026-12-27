@@ -134,6 +134,7 @@ impl Mirror<'_> {
             let threads = filter(
                 self.store.list_threads(&crate::store::ThreadFilter {
                     mailbox_id: Some(mb.id.clone()),
+                    exclude_trash_junk: crate::mail::read::hides_trashed(mb.role),
                     after: cutoff,
                     limit: 200,
                     ..Default::default()

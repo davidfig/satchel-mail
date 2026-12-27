@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use satchel_api::MailboxRole::{Inbox, Junk, Sent, Trash};
+use satchel_api::MailboxRole::{Drafts, Inbox, Junk, Sent, Trash};
 use support::mail::*;
 
 fn query(role: MailboxRole) -> Command {
@@ -261,4 +261,175 @@ async fn undoing_a_delete_or_archive_puts_mail_back() {
         // The server ends up agreeing once the queued moves run.
         wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
     }
+}
+
+/// A Gmail account with one draft in Drafts. Gmail never takes the Drafts
+/// label off a draft, even in Trash.
+async fn gmail_draft() -> (Arc<Engine>, Arc<Fake>, String, tempfile::TempDir, String) {
+    let (engine, fake, account, dir) = setup_labels().await;
+    fake.all_mail.store(true, Ordering::Relaxed);
+    engine.handle(&Caller::User, Command::SyncNow { account_id: None }).await.unwrap();
+    wait_for(|| engine.store().mailbox_by_remote(&account, "ALL").unwrap().is_some()).await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    put_draft(&ctx, &["Drafts", "ALL"]);
+    let id = engine.store().message_id_by_remote(&account, "d1").unwrap().unwrap();
+    engine.store().recount_mailboxes(&account).unwrap();
+    (engine, fake, account, dir, id)
+}
+
+/// What a sync writes for the draft when the server has it under `labels`.
+fn put_draft(ctx: &SyncCtx, labels: &[&str]) {
+    let labels: Vec<_> = labels.iter().map(|l| (l.to_string(), None)).collect();
+    ctx.put_raw_message("d1", None, &raw("d1", "Me <me@x.test>", "Half written", None), Flags { draft: true, seen: true, ..Default::default() }, &labels, None).unwrap();
+    ctx.set_memberships_remote("d1", &labels).unwrap();
+}
+
+fn drafts_mailbox(engine: &Engine, account: &str) -> Mailbox {
+    engine.store().mailbox_by_role(account, Drafts).unwrap().unwrap()
+}
+
+async fn trash(engine: &Arc<Engine>, id: &str) -> Vec<Placement> {
+    let r = engine.handle(&Caller::User, Command::Trash { message_ids: vec![id.into()] }).await.unwrap();
+    serde_json::from_value(r["undo"].clone()).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gmail_draft_deleted_from_the_list_leaves_drafts_for_good() {
+    let (engine, fake, account, _dir, id) = gmail_draft().await;
+    let drafts = drafts_mailbox(&engine, &account);
+    let one_account = Command::ListThreads { query: ThreadQuery { mailbox_id: Some(drafts.id.clone()), limit: Some(100), ..Default::default() } };
+    assert_eq!(in_list(&engine, Drafts).await, ["Half written"]);
+    assert_eq!(drafts.total, 1);
+
+    let undo = trash(&engine, &id).await;
+    assert!(in_list(&engine, Drafts).await.is_empty(), "still in the combined Drafts");
+    assert!(subjects(&engine, one_account.clone()).await.is_empty(), "still in the account's own Drafts");
+    assert_eq!(drafts_mailbox(&engine, &account).total, 0, "the Drafts badge still counts it");
+    assert_eq!(in_list(&engine, Trash).await, ["Half written"]);
+
+    // The delete reaches Gmail, which then reports both labels.
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    put_draft(&fake.ctx.lock().unwrap().clone().unwrap(), &["Drafts", "Trash"]);
+    assert!(in_list(&engine, Drafts).await.is_empty(), "a sync brought it back");
+
+    engine.handle(&Caller::User, Command::Restore { placements: undo }).await.unwrap();
+    assert_eq!(in_list(&engine, Drafts).await, ["Half written"], "undo puts it back");
+    assert_eq!(drafts_mailbox(&engine, &account).total, 1);
+    assert!(in_list(&engine, Trash).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_draft_in_a_conversation_leaves_drafts() {
+    let (engine, fake, account, _dir) = setup_labels().await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    // Enough mail that a small folder's list is read from the folder's side.
+    for i in 0..30 {
+        ctx.put_raw_message(&format!("n{i}"), None, &raw(&format!("n{i}"), "News <n@x.test>", &format!("News {i}"), None), Flags::default(), &[("INBOX".into(), None)], None).unwrap();
+    }
+    let reply = raw("reply", "Me <me@x.test>", "Re: Kickoff", Some("m1"));
+    let id = ctx.put_raw_message("reply", None, &reply, Flags { draft: true, seen: true, ..Default::default() }, &[("Drafts".into(), None)], None).unwrap();
+    engine.store().recount_mailboxes(&account).unwrap();
+    assert_eq!(in_list(&engine, Drafts).await, ["Kickoff"]);
+
+    trash(&engine, &id).await;
+
+    assert!(in_list(&engine, Drafts).await.is_empty());
+    assert!(in_list(&engine, Inbox).await.contains(&"Kickoff".to_string()), "the conversation stays");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gmail_draft_in_trash_can_be_deleted_forever() {
+    for empty in [false, true] {
+        let (engine, fake, account, _dir, id) = gmail_draft().await;
+        trash(&engine, &id).await;
+        if empty {
+            let r = engine.handle(&Caller::User, Command::EmptyMailbox { mailbox_id: None, role: Some(Trash) }).await.unwrap();
+            assert_eq!(r["deleted"], 1);
+        } else {
+            trash(&engine, &id).await;
+        }
+        assert!(engine.store().message_id_by_remote(&account, "d1").unwrap().is_none(), "empty: {empty}");
+        assert!(in_list(&engine, Drafts).await.is_empty());
+        wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+        assert_eq!(fake.applied.lock().unwrap().iter().filter(|a| *a == "expunge").count(), 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gmail_draft_that_is_not_in_trash_is_never_deleted_forever() {
+    let (engine, fake, account, _dir, _id) = gmail_draft().await;
+    engine.handle(&Caller::User, Command::EmptyMailbox { mailbox_id: None, role: Some(Trash) }).await.unwrap();
+    assert!(engine.store().message_id_by_remote(&account, "d1").unwrap().is_some());
+    assert!(!fake.applied.lock().unwrap().iter().any(|a| a == "expunge"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gmail_draft_moved_from_trash_goes_back_to_drafts() {
+    let (engine, fake, account, _dir, id) = gmail_draft().await;
+    trash(&engine, &id).await;
+    let drafts = drafts_mailbox(&engine, &account).id;
+    engine.handle(&Caller::User, Command::Move { message_ids: vec![id], mailbox_id: drafts }).await.unwrap();
+    assert_eq!(in_list(&engine, Drafts).await, ["Half written"]);
+    assert!(in_list(&engine, Trash).await.is_empty());
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    // Gmail refuses to be given its Drafts label, which the draft still has.
+    let (add, remove) = fake.labels.lock().unwrap().last().unwrap().clone();
+    assert!(add.is_empty(), "{add:?}");
+    assert!(remove.contains(&"Trash".to_string()));
+}
+
+/// A Gmail conversation in the Inbox with a reply draft under `labels`:
+/// the messages' ids, the draft's last.
+async fn conversation_with_draft(labels: &[&str]) -> (Arc<Engine>, Arc<Fake>, String, tempfile::TempDir, Vec<String>) {
+    let (engine, fake, account, dir) = setup_labels().await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    let labels: Vec<_> = labels.iter().map(|l| (l.to_string(), None)).collect();
+    ctx.put_raw_message("reply", None, &raw("reply", "Me <me@x.test>", "Re: Kickoff", Some("m1")), Flags { draft: true, seen: true, ..Default::default() }, &labels, None).unwrap();
+    let ids = ["r1", "r2", "reply"].iter().map(|r| engine.store().message_id_by_remote(&account, r).unwrap().unwrap()).collect();
+    (engine, fake, account, dir, ids)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_conversation_keeps_its_draft_that_is_already_in_trash() {
+    let (engine, fake, _account, _dir, ids) = conversation_with_draft(&["Drafts", "Trash"]).await;
+    let r = engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap();
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    assert!(engine.store().message_row(&ids[2]).unwrap().is_some());
+    assert!(!fake.applied.lock().unwrap().iter().any(|a| a == "expunge"));
+    // Undo puts back only what the delete moved.
+    engine.handle(&Caller::User, Command::Restore { placements: serde_json::from_value(r["undo"].clone()).unwrap() }).await.unwrap();
+    assert!(in_list(&engine, Inbox).await.contains(&"Kickoff".to_string()));
+    assert_eq!(in_list(&engine, Trash).await, ["Kickoff"]);
+    // With all of it in Trash, deleting it there is for good.
+    trash_all(&engine, &ids).await;
+    trash_all(&engine, &ids).await;
+    assert!(ids.iter().all(|id| engine.store().message_row(id).unwrap().is_none()));
+}
+
+async fn trash_all(engine: &Arc<Engine>, ids: &[String]) {
+    engine.handle(&Caller::User, Command::Trash { message_ids: ids.to_vec() }).await.unwrap();
+}
+
+/// Gmail keeps Sent on your reply in Trash; the rest of its conversation can
+/// still be deleted from there, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn received_mail_in_trash_is_deleted_forever_even_beside_your_reply() {
+    let (engine, fake, account, _dir) = setup_labels().await;
+    let ids = deliver_and_sync(&engine, &fake, &account, &[("t1", "Question", "Trash")]).await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    ctx.put_raw_message("t2", None, &raw("t2", "Me <me@x.test>", "Re: Question", Some("t1")), Flags::default(), &[("Sent".into(), None), ("Trash".into(), None)], None).unwrap();
+    let reply = engine.store().message_id_by_remote(&account, "t2").unwrap().unwrap();
+    trash_all(&engine, &[ids[0].clone(), reply.clone()]).await;
+    assert!(engine.store().message_row(&ids[0]).unwrap().is_none());
+    assert!(engine.store().message_row(&reply).unwrap().is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn emptying_spam_keeps_a_draft_that_was_in_a_spam_conversation() {
+    let (engine, _fake, _account, _dir, ids) = conversation_with_draft(&["Drafts"]).await;
+    engine.handle(&Caller::User, Command::MarkSpam { message_ids: ids.clone() }).await.unwrap();
+    engine.handle(&Caller::User, Command::EmptyMailbox { mailbox_id: None, role: Some(Junk) }).await.unwrap();
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    assert!(engine.store().message_row(&ids[2]).unwrap().is_some());
+    assert_eq!(in_list(&engine, Drafts).await.len(), 1, "back in Drafts");
 }

@@ -10,6 +10,14 @@ use crate::engine::Engine;
 use crate::error::{forbidden, invalid, not_found};
 use crate::store::{LocalChange, MessageRef};
 
+/// Whether a message is in one of `folders` and nowhere else, not counting
+/// `drafts` if given: Gmail never takes that label off a draft, so one in
+/// Trash would never be only there, and emptying Trash would put it back.
+fn only_in(r: &MessageRef, folders: &[String], drafts: Option<&String>) -> bool {
+    let here = |m: &String| folders.contains(m);
+    r.mailboxes.iter().any(|(m, _, _)| here(m)) && r.mailboxes.iter().all(|(m, _, _)| here(m) || Some(m) == drafts)
+}
+
 impl Engine {
     pub(crate) fn group_by_account(&self, ids: &[String]) -> Result<HashMap<String, Vec<MessageRef>>> {
         let mut out: HashMap<String, Vec<MessageRef>> = HashMap::new();
@@ -77,7 +85,15 @@ impl Engine {
                 for role in [MailboxRole::Inbox, MailboxRole::Trash, MailboxRole::Junk] {
                     remove.extend(self.store.mailbox_by_role(&account, role)?.map(|m| m.id).filter(|id| id != mailbox_id));
                 }
-                self.labels_inner(&account, refs, &[mailbox_id.to_string()], &remove, actor)?;
+                // Only where it's missing: a draft in Trash still has the Drafts
+                // label, and Gmail refuses to add that one.
+                let (there, missing): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(|r| r.mailboxes.iter().any(|(m, _, _)| m == mailbox_id));
+                if !there.is_empty() {
+                    self.labels_inner(&account, there, &[], &remove, actor)?;
+                }
+                if !missing.is_empty() {
+                    self.labels_inner(&account, missing, &[mailbox_id.to_string()], &remove, actor)?;
+                }
                 continue;
             }
             let refs: Vec<MessageRef> = refs.into_iter().filter(|r| !r.mailboxes.iter().any(|(m, _, _)| m == mailbox_id)).collect();
@@ -162,21 +178,43 @@ impl Engine {
         Ok(())
     }
 
+    /// Drafts, on an account with labels: a draft there keeps that label in Trash.
+    fn label_kept_in_trash(&self, account: &str) -> Result<Option<String>> {
+        if !self.uses_labels(account) {
+            return Ok(None);
+        }
+        Ok(self.store.mailbox_by_role(account, MailboxRole::Drafts)?.map(|m| m.id))
+    }
+
     fn in_inbox(&self, id: &str) -> Result<bool> {
         let Some(r) = self.store.message_ref(id)? else { return Ok(false) };
         let inbox = self.store.mailbox_by_role(&r.account_id, MailboxRole::Inbox)?;
         Ok(inbox.is_some_and(|i| r.mailboxes.iter().any(|(m, _, _)| *m == i.id)))
     }
 
+    /// Move messages to Trash, and delete for good the ones only there already.
+    /// A Gmail draft in Trash goes for good only if everything with it is in
+    /// Trash too: deleting its conversation from the Inbox offers Undo.
     pub(crate) fn trash(&self, ids: &[String], actor: &str) -> Result<()> {
+        let mut groups = vec![];
+        let mut all_in_trash = true;
         for (account, refs) in self.group_by_account(&self.with_copies(ids)?)? {
             let trash = self.store.mailbox_by_role(&account, MailboxRole::Trash)?.ok_or_else(|| invalid("this account has no Trash folder"))?;
-            let only_in_trash = |r: &MessageRef| r.mailboxes.iter().all(|(m, _, _)| *m == trash.id) && !r.mailboxes.is_empty();
+            let drafts = self.label_kept_in_trash(&account)?;
+            let folder = std::slice::from_ref(&trash.id);
+            let (in_trash, rest): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(|r| only_in(r, folder, None));
+            let (trashed_drafts, elsewhere): (Vec<MessageRef>, Vec<MessageRef>) = rest.into_iter().partition(|r| only_in(r, folder, drafts.as_ref()));
+            all_in_trash &= elsewhere.is_empty();
+            groups.push((account, trash, in_trash, trashed_drafts, elsewhere));
+        }
+        for (account, trash, in_trash, trashed_drafts, elsewhere) in groups {
             // A message is deleted for good only once every copy is in Trash;
             // until then its Trash copy stays and the others join it.
-            let elsewhere_hdrs: HashSet<String> = refs.iter().filter(|r| !only_in_trash(r)).filter_map(|r| r.message_id_hdr.clone()).collect();
-            let (in_trash, elsewhere): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(only_in_trash);
-            let in_trash: Vec<MessageRef> = in_trash.into_iter().filter(|r| r.message_id_hdr.as_ref().is_none_or(|h| !elsewhere_hdrs.contains(h))).collect();
+            let elsewhere_hdrs: HashSet<String> = elsewhere.iter().filter_map(|r| r.message_id_hdr.clone()).collect();
+            let mut in_trash: Vec<MessageRef> = in_trash.into_iter().filter(|r| r.message_id_hdr.as_ref().is_none_or(|h| !elsewhere_hdrs.contains(h))).collect();
+            if all_in_trash {
+                in_trash.extend(trashed_drafts);
+            }
             if !in_trash.is_empty() {
                 if actor != "user" {
                     return Err(forbidden("permanent deletion requires the user"));
@@ -187,7 +225,9 @@ impl Engine {
             if !elsewhere.is_empty() {
                 if self.uses_labels(&account) {
                     // Out of Spam as well as the Inbox: Trash is where it is now.
-                    let remove: Vec<String> = self.store.list_mailboxes(Some(&account))?.into_iter().filter(|m| matches!(m.role, MailboxRole::Inbox | MailboxRole::Junk)).map(|m| m.id).collect();
+                    // And out of All Mail, as the next sync would have it, or
+                    // until then it wouldn't count as only in Trash.
+                    let remove: Vec<String> = self.store.list_mailboxes(Some(&account))?.into_iter().filter(|m| matches!(m.role, MailboxRole::Inbox | MailboxRole::Junk | MailboxRole::All)).map(|m| m.id).collect();
                     self.labels_inner(&account, elsewhere, std::slice::from_ref(&trash.id), &remove, actor)?;
                 } else {
                     let ids: Vec<String> = elsewhere.iter().map(|r| r.id.clone()).collect();
@@ -231,7 +271,11 @@ impl Engine {
         let mut deleted = 0;
         for (account, refs) in self.group_by_account(&ids)? {
             let here: Vec<String> = folders.iter().filter(|m| m.account_id == account).map(|m| m.id.clone()).collect();
-            let (only_here, elsewhere): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(|r| r.mailboxes.iter().all(|(m, _, _)| here.contains(m)));
+            // Only for Trash: a draft in Spam came with its conversation, and
+            // goes back to Drafts.
+            let trash = folders.iter().any(|m| m.account_id == account && m.role == MailboxRole::Trash);
+            let drafts = if trash { self.label_kept_in_trash(&account)? } else { None };
+            let (only_here, elsewhere): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(|r| only_in(r, &here, drafts.as_ref()));
             if !only_here.is_empty() {
                 let ids: Vec<String> = only_here.iter().map(|r| r.id.clone()).collect();
                 deleted += ids.len();

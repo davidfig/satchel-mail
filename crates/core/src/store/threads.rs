@@ -151,7 +151,10 @@ impl Store {
             if sparse {
                 pre_where.push("t.id IN (SELECT m2.thread_id FROM message_mailboxes mm2 JOIN messages m2 ON m2.id=mm2.message_id WHERE mm2.mailbox_id=?)".into());
                 pre_p.push(V::Text(mb.clone()));
-            } else {
+            }
+            // When Trash is left out, the message in the mailbox has to be the
+            // one that isn't in Trash, not another in its conversation.
+            if !sparse || f.exclude_trash_junk {
                 msg_conds.push("EXISTS (SELECT 1 FROM message_mailboxes mm WHERE mm.message_id=m.id AND mm.mailbox_id=?)".into());
                 p.push(V::Text(mb.clone()));
             }
@@ -160,7 +163,8 @@ impl Store {
             if sparse {
                 pre_where.push("t.id IN (SELECT m2.thread_id FROM message_mailboxes mm2 JOIN messages m2 ON m2.id=mm2.message_id WHERE mm2.mailbox_id IN (SELECT id FROM mailboxes WHERE role=?))".into());
                 pre_p.push(V::Text(role_str(role).into()));
-            } else {
+            }
+            if !sparse || f.exclude_trash_junk {
                 msg_conds.push("EXISTS (SELECT 1 FROM message_mailboxes mm JOIN mailboxes mb ON mb.id=mm.mailbox_id WHERE mm.message_id=m.id AND mb.role=?)".into());
                 p.push(V::Text(role_str(role).into()));
             }
