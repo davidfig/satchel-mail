@@ -48,7 +48,7 @@ function fakeServer(ids: string[]) {
   const a = api as unknown as Record<string, unknown>;
   a.countThreads = async () => ({ total: server.length });
   a.listThreads = async (q: { limit: number; offset: number }) => server.slice(q.offset, q.offset + q.limit).map(row);
-  a.getThread = async (id: string) => ({ thread_id: id, messages: [{ id }] });
+  a.getThread = async (id: string) => ({ thread_id: id, messages: [{ id, flags: {}, mailbox_ids: [] }] });
   const write = (ids: string[]) => new Promise<void>((resolve, reject) => {
     writes.push({
       commit: () => {
@@ -70,7 +70,7 @@ async function viewOf(open: string | null, cursor = -1) {
     list: new ThreadWindow(() => ({}) as never, () => {}, () => {}),
     cursor,
     selected: new Map<string, ThreadSummary>(),
-    openThread: open ? { thread_id: open, messages: [{ id: open }] } : null,
+    openThread: open ? { thread_id: open, messages: [{ id: open, flags: {}, mailbox_ids: [] }] } : null,
     openSummary: null,
     readerThread: open,
     closed: 0,
@@ -84,10 +84,10 @@ async function viewOf(open: string | null, cursor = -1) {
     showThread(id: string) {
       store.set({ selectedThread: id });
       view.readerThread = id;
-      view.openThread = { thread_id: id, messages: [{ id }] };
+      view.openThread = { thread_id: id, messages: [{ id, flags: {}, mailbox_ids: [] }] };
       return Promise.resolve();
     },
-    messageIds: (ts: ThreadSummary[]) => actions.messageIds(view as never, ts),
+    messageIds: (ts: ThreadSummary[], hidden?: boolean) => actions.messageIds(view as never, ts, hidden),
     targetThreads: () => actions.targetThreads(view as never),
     refresh: () => view.list.refresh(0, 100),
   };
@@ -315,7 +315,7 @@ describe('Delete on a conversation with a reply draft', () => {
     fakeServer([]);
     const made: [string, string[]][] = [];
     const a = api as unknown as Record<string, unknown>;
-    a.getThread = async (id: string) => ({ thread_id: id, messages: [{ id: 'received' }, { id: 'draft' }] });
+    a.getThread = async (id: string) => ({ thread_id: id, messages: [{ id: 'received', flags: {}, mailbox_ids: ['i'] }, { id: 'draft', flags: { draft: true }, mailbox_ids: ['d'] }] });
     for (const name of ['trash', 'trashDrafts']) a[name] = async (ids: string[]) => { made.push([name, ids]); return { ok: true, undo: [] }; };
     const view = await viewOf(null, 0);
     // Not awaited: a question nobody answers would hang the test.

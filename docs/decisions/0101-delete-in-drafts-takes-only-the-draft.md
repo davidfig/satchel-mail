@@ -15,7 +15,7 @@ Trash. There a row stands for the draft; the rest is only its context.
   and smart folders included, Delete still takes the whole conversation.
 - **The core picks the drafts** (`TrashDrafts`, by conversation), not the UI.
   The UI sees one copy of messages that share a Message-ID, so a draft left
-  over after sending can be hidden behind the sent message.
+  over after sending is hidden behind the sent message.
 - **Copies stay**, unlike with `Trash`: that sent message is one.
 - **It never deletes for good.** Drafts already in Trash are skipped. Deleting
   the conversation afterwards doesn't either: a draft in Trash goes for good
@@ -24,11 +24,18 @@ Trash. There a row stands for the draft; the rest is only its context.
 
 ## Consequences
 - A conversation with two drafts loses both, as they share one row.
-- The deleted draft still shows inside its conversation, as other mail in
-  Trash does.
+- **The deleted draft no longer shows inside its conversation,** or it would
+  look as if the delete had failed. It does when the conversation is opened
+  from a list with mail in Trash (Trash, `in:trash`, `in:anywhere`), or has
+  nothing else in it. Archive, Move and Spam leave a hidden draft in Trash;
+  Delete includes it. The list still counts and previews it. Other mail in
+  Trash shows as before.
+- A draft and its sent message, when they are copies, show as the sent message
+  whichever is older. Before, the older one showed, which was the draft.
 - In Trash, Delete still acts on the row's whole conversation: on a draft whose
   conversation is elsewhere, that moves the conversation to Trash (with Undo)
   and leaves the draft there. Deleting again, or Empty Trash, deletes it.
 - On IMAP the core knows a draft in Trash by its `\Draft` flag. One from an app
-  that doesn't set it can still be deleted for good along with its conversation.
+  that doesn't set it can still be deleted for good along with its conversation,
+  and still shows in it.
 - Other actions in Drafts (Archive, Move, Spam) still take the conversation.

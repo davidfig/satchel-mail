@@ -252,19 +252,24 @@ impl Engine {
         self.check_account(caller, &t.account_id, "thread")?;
         let ids = self.store.thread_message_ids(&thread_id)?;
         let cutoff = self.cutoff(caller);
+        let mut rows = vec![];
+        for id in ids {
+            rows.extend(self.store.message_row(&id)?.filter(|r| cutoff.is_none_or(|c| r.summary.date >= c)));
+        }
         let mut messages = vec![];
         let mut seen = HashSet::new();
-        for id in ids {
-            let Some(row) = self.store.message_row(&id)? else { continue };
-            if cutoff.is_some_and(|c| row.summary.date < c) {
+        for row in &rows {
+            let id = &row.summary.id;
+            // Collapse copies of the same message stored in several folders, as
+            // the thread's count does. A draft left over after sending gives way
+            // to the sent message, though it's older, or it would look unsent.
+            let copies = self.store.message_copies(id)?;
+            let sent = |r: &StoredMessage| row.summary.flags.draft && !r.summary.flags.draft && copies.contains(&r.summary.id);
+            if copies.iter().any(|c| seen.contains(c)) || rows.iter().any(sent) {
                 continue;
             }
-            // Collapse copies of the same message stored in several folders.
-            if let Some(h) = &row.message_id_hdr
-                && !seen.insert(h.clone()) {
-                    continue;
-                }
-            messages.push(self.message_detail(&id, false).await?);
+            seen.insert(id.clone());
+            messages.push(self.message_detail(id, false).await?);
         }
         // A thread with nothing inside the date limit is as good as missing,
         // and one that has something there doesn't show an older subject.

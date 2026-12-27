@@ -12,6 +12,7 @@ import type { Command, MenuItem } from '../../lib/ui';
 import { store } from '../../state';
 import type { Mailbox, MessageDetail, Placement, Thread, ThreadSummary, UnsubscribeEmail } from '../../types';
 import { openExternal, viewSource } from './message-body';
+import { shownThread } from './shown';
 import type { MailView } from './index';
 
 /** Tooltip for Spam on mail already in Spam. */
@@ -78,12 +79,15 @@ export function targetThreads(view: MailView): ThreadSummary[] {
   return t ? [t] : [];
 }
 
-export async function messageIds(view: MailView, threads: ThreadSummary[]): Promise<string[]> {
-  if (threads.length === 1 && view.openThread?.thread_id === threads[0].thread_id) return view.openThread.messages.map((m) => m.id);
+/** The conversations' messages. Drafts in Trash that they don't show are left
+ *  out unless `hidden`: filing the conversation would take them out of Trash. */
+export async function messageIds(view: MailView, threads: ThreadSummary[], hidden = false): Promise<string[]> {
+  const ids = (t: Thread) => (hidden ? t : shownThread(t)).messages.map((m) => m.id);
+  if (threads.length === 1 && view.openThread?.thread_id === threads[0].thread_id) return ids(view.openThread);
   const out: string[] = [];
   for (const t of threads) {
     const full = await api.getThread(t.thread_id);
-    out.push(...full.messages.map((m) => m.id));
+    out.push(...ids(full));
   }
   return out;
 }
@@ -92,8 +96,8 @@ async function unreadIds(view: MailView, threads: ThreadSummary[]): Promise<stri
   const me = store.state.myEmails;
   const out: string[] = [];
   for (const t of threads) {
-    const msgs = view.openThread?.thread_id === t.thread_id ? view.openThread.messages : (await api.getThread(t.thread_id)).messages;
-    const id = latestFromOthers(msgs, me);
+    const thread = view.openThread?.thread_id === t.thread_id ? view.openThread : await api.getThread(t.thread_id);
+    const id = latestFromOthers(shownThread(thread).messages, me);
     if (id) out.push(id);
   }
   return out;
@@ -135,7 +139,7 @@ export async function act(view: MailView, kind: Action, threads = view.targetThr
   // Starts reading the open thread's ids synchronously, before removeNow closes it.
   const write = drafts
     ? api.trashDrafts(threads.map((t) => t.thread_id)).then(({ undo }) => ({ note: '', undo }))
-    : send(kind, kind === 'unread' ? unreadIds(view, threads) : view.messageIds(threads));
+    : send(kind, kind === 'unread' ? unreadIds(view, threads) : view.messageIds(threads, kind === 'trash' || kind === 'read'));
   if (moved) removeNow(view, threads, write);
   try {
     const { note, undo } = await write;
@@ -225,7 +229,7 @@ function moveReaderOn(view: MailView, wasListed: boolean) {
 export async function flagThread(view: MailView, t: ThreadSummary) {
   try {
     const full = await api.getThread(t.thread_id);
-    const target = full.messages[full.messages.length - 1];
+    const target = shownThread(full).messages.at(-1)!;
     await api.setFlags(t.flagged ? full.messages.map((m) => m.id) : [target.id], null, !t.flagged);
     t.flagged = !t.flagged;
     view.renderRows();
@@ -249,7 +253,8 @@ export async function unsubscribe(view: MailView, m: MessageDetail, inSpam: bool
     const r = await api.unsubscribe(m.id);
     if (r.via === 'browser' && r.url) openExternal(r.url);
     const msg = r.via === 'browser' ? 'Finish unsubscribing in your browser.' : r.via === 'email' ? `Unsubscribe request sent to ${r.to}.` : `Unsubscribed from ${who}.`;
-    const ids = view.openThread?.thread_id === m.thread_id ? view.openThread.messages.map((x) => x.id) : [m.id];
+    const all = view.openThread?.thread_id === m.thread_id ? view.openThread : null;
+    const ids = all ? all.messages.map((x) => x.id) : [m.id];
     // By default the conversation goes to Trash too (Settings → General).
     if (store.state.settings?.trash_on_unsubscribe ?? true) {
       const t = view.list.find(m.thread_id) ?? (view.openSummary?.thread_id === m.thread_id ? view.openSummary : undefined);
@@ -259,7 +264,7 @@ export async function unsubscribe(view: MailView, m: MessageDetail, inSpam: bool
       void view.refresh();
       return;
     }
-    const archive = () => void api.archive(ids).then(() => { toast('Archived'); void view.refresh(); }, errorToast);
+    const archive = () => void api.archive(all ? shownThread(all).messages.map((x) => x.id) : ids).then(() => { toast('Archived'); void view.refresh(); }, errorToast);
     toast(msg, inSpam ? {} : { kind: 'success', action: { label: 'Archive', run: archive } });
   } catch (e) {
     errorToast(e);

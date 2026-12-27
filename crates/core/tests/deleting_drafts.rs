@@ -125,3 +125,46 @@ async fn deleting_the_conversation_later_keeps_the_draft_until_all_is_in_trash()
 fn agents_cannot_delete_drafts() {
     assert!(!Command::TrashDrafts { thread_ids: vec![] }.allowed_for_agent());
 }
+
+/// The reader shows one of the two. With the draft in Trash, and so not
+/// shown, picking the draft would hide what was sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversation_shows_the_sent_message_not_its_leftover_draft() {
+    let (engine, fake, _account, _dir) = setup().await;
+    let draft = put_reply(&fake, "draft", "same", true, &["Drafts"]);
+    let thread = thread_of(&engine, &draft);
+    let shown = || async {
+        let t = engine.handle(&Caller::User, Command::GetThread { thread_id: thread.clone() }).await.unwrap();
+        serde_json::from_value::<Thread>(t).unwrap().messages.into_iter().map(|m| m.summary.id).collect::<Vec<_>>()
+    };
+    assert!(shown().await.contains(&draft), "a draft on its own shows");
+
+    // Sent a minute later, so the draft comes first.
+    let later = String::from_utf8(raw("same", "Me <me@x.test>", "Re: Kickoff", Some("m1"))).unwrap().replace("10:00:00", "10:01:00");
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    let sent = ctx.put_raw_message("sent", None, later.as_bytes(), Flags { seen: true, ..Default::default() }, &[("Sent".into(), None)], None).unwrap();
+
+    for _ in 0..2 {
+        let ids = shown().await;
+        assert!(ids.contains(&sent) && !ids.contains(&draft), "{ids:?}");
+        trash_drafts(&engine, &thread).await;
+    }
+}
+
+/// A draft saved halfway isn't a copy of what was sent, whatever its
+/// Message-ID says, so both show.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leftover_draft_with_other_text_does_not_hide_the_sent_message() {
+    let (engine, fake, _account, _dir) = setup().await;
+    let draft = put_reply(&fake, "draft", "same", true, &["Drafts"]);
+    let thread = thread_of(&engine, &draft);
+    let later = String::from_utf8(raw("same", "Me <me@x.test>", "Re: Kickoff", Some("m1"))).unwrap().replace("10:00:00", "10:01:00").replace("Body of", "Finished text of");
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    let sent = ctx.put_raw_message("sent", None, later.as_bytes(), Flags { seen: true, ..Default::default() }, &[("Sent".into(), None)], None).unwrap();
+
+    let t: Thread = serde_json::from_value(engine.handle(&Caller::User, Command::GetThread { thread_id: thread.clone() }).await.unwrap()).unwrap();
+    let ids: Vec<&String> = t.messages.iter().map(|m| &m.summary.id).collect();
+    assert!(ids.contains(&&sent) && ids.contains(&&draft), "{ids:?}");
+    // The reader reloads when these differ.
+    assert_eq!(engine.store().get_thread_summary(&thread).unwrap().unwrap().message_count as usize, ids.len());
+}

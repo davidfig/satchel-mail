@@ -21,6 +21,7 @@ import { ROW_H } from './list';
 import * as person from './person';
 import { personQuery } from './person';
 import * as reader from './reader';
+import { shownThread } from './shown';
 
 /** A stable name for a folder, to remember its cursor by; null for searches
  *  and people, which are one-off lists. */
@@ -298,6 +299,7 @@ export class MailView {
       const still = this.list.find(this.openThread.thread_id);
       if (still) this.openSummary = still;
       if (still && still.message_count !== this.openThread.messages.length) void this.showThread(still.thread_id, false, true);
+      else if (still) void reader.redrawDrafts(this);
       // Gone from the list: if it was deleted (a discarded draft), close it.
       if (!still) void this.closeIfDeleted(this.openThread.thread_id);
     }
@@ -420,7 +422,7 @@ export class MailView {
     bind('a', 'Reply all', () => this.replyBox?.focus('reply_all'), s, reading);
     bind('f', 'Forward', () => void this.reply('forward'), s, reading);
     bind('v', 'Move to…', () => { const b = this.reader.querySelector<HTMLElement>('[aria-label="Move"]'); if (b) this.moveMenu(b); }, s, reading);
-    bind('y', 'Copy conversation for AI', () => { if (this.openThread) actions.copyThread(this.openThread); }, s, reading);
+    bind('y', 'Copy conversation for AI', () => { if (this.openThread) actions.copyThread(shownThread(this.openThread)); }, s, reading);
     bind('/', 'Search', () => { this.searchInput.focus(); this.searchInput.select(); }, s);
     bind('Escape', 'Close conversation', () => { store.set({ selectedThread: null }); this.renderEmptyReader(); this.renderRows(); this.scroller.focus(); }, s);
     commandSource(() => actions.paletteCommands(this), s);
@@ -436,7 +438,7 @@ export class MailView {
   renderRows() { list.renderRows(this); }
   rowMenu(t: ThreadSummary, at: { x: number; y: number }): (MenuItem | '-')[] { return actions.rowMenu(this, t, at); }
   targetThreads() { return actions.targetThreads(this); }
-  messageIds(threads: ThreadSummary[]) { return actions.messageIds(this, threads); }
+  messageIds(threads: ThreadSummary[], hidden = false) { return actions.messageIds(this, threads, hidden); }
   inSpam(threads?: ThreadSummary[]) { return actions.inSpam(this, threads); }
   act(kind: Action, threads?: ThreadSummary[]) { return actions.act(this, kind, threads); }
   flagThread(t: ThreadSummary) { return actions.flagThread(this, t); }

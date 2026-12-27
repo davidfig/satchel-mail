@@ -12,6 +12,7 @@ import { Conversation, mineFor } from './conversation';
 import { frameSized } from './message-body';
 import { ReplyBox } from './reply-box';
 import { BLOCK_TIP, copyThread, isJunk } from './actions';
+import { draftsMoved, shownThread } from './shown';
 import type { MailView } from './index';
 
 export function renderEmptyReader(view: MailView) {
@@ -61,11 +62,12 @@ async function load(view: MailView, threadId: string, markRead: boolean) {
     // Opened from outside the loaded rows (a notification, Review, or
     // scrolled away): build the summary so the header's actions still work.
     view.openSummary = view.list.find(threadId) ?? summaryOf(thread);
-    await renderThread(view, thread, seq);
+    const shown = shownThread(thread);
+    await renderThread(view, shown, seq);
     if (seq !== view.readerSeq) return;
     // Opening a draft from Drafts means finishing it.
     const src = store.state.source;
-    const draft = [...thread.messages].reverse().find((m) => m.flags.draft);
+    const draft = [...shown.messages].reverse().find((m) => m.flags.draft);
     if (markRead && draft && src.kind === 'role' && src.role === 'drafts') void editDraft(draft.id);
     const unread = thread.messages.filter((m) => !m.flags.seen).map((m) => m.id);
     if (markRead && unread.length) {
@@ -82,6 +84,16 @@ async function load(view: MailView, threadId: string, markRead: boolean) {
     errorToast(e);
     view.renderEmptyReader();
   }
+}
+
+/** Redraws the open conversation if one of its drafts was deleted or put back
+ *  (Undo, another device): its message count, which `refresh` compares, stays
+ *  the same. */
+export async function redrawDrafts(view: MailView) {
+  const open = view.openThread;
+  if (!open?.messages.some((m) => m.flags.draft)) return;
+  const now = await api.getThread(open.thread_id).catch(() => null);
+  if (now && view.openThread === open && draftsMoved(open, now)) await view.showThread(open.thread_id, false, true);
 }
 
 /** How long a fetch may take before the reader says it's loading. */
@@ -194,8 +206,8 @@ async function present(view: MailView, page: HTMLElement, seq: number): Promise<
 }
 
 export async function reply(view: MailView, mode: 'reply' | 'reply_all' | 'forward', messageId?: string) {
-  const t = view.openThread;
-  if (!t) return;
+  if (!view.openThread) return;
+  const t = shownThread(view.openThread);
   const target = messageId ?? [...t.messages].reverse().find((m) => !store.state.myEmails.has(m.from?.email.toLowerCase() ?? ''))?.id ?? t.messages[t.messages.length - 1].id;
   try {
     const d = await api.composeReply(target, mode);
