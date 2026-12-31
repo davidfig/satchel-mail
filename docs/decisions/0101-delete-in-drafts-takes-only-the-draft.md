@@ -28,8 +28,15 @@ Trash. There a row stands for the draft; the rest is only its context.
   look as if the delete had failed. It does when the conversation is opened
   from a list with mail in Trash (Trash, `in:trash`, `in:anywhere`), or has
   nothing else in it. Archive, Move and Spam leave a hidden draft in Trash;
-  Delete includes it. The list still counts and previews it. Other mail in
-  Trash shows as before.
+  Delete includes it. Other mail in Trash shows as before.
+- **The list doesn't count, name or preview it either,** in the same lists.
+  This is worked out as rows are read, since it depends on the list, so
+  nothing stored changes. The row keeps its date and place, which paging goes
+  by, so it can sit where the draft put it. The core and the reader decide
+  which lists have mail in Trash the same way; if they differed, the open
+  conversation would reload on every refresh. Agents still get every message.
+  `satchel call` acts as the user, so its lists leave the draft out, while
+  `get_thread` returns everything and leaves hiding to the reader.
 - A draft and its sent message, when they are copies, show as the sent message
   whichever is older. Before, the older one showed, which was the draft.
 - In Trash, Delete still acts on the row's whole conversation: on a draft whose

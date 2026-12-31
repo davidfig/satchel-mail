@@ -168,3 +168,133 @@ async fn a_leftover_draft_with_other_text_does_not_hide_the_sent_message() {
     // The reader reloads when these differ.
     assert_eq!(engine.store().get_thread_summary(&thread).unwrap().unwrap().message_count as usize, ids.len());
 }
+
+/// The "Kickoff" row in a list, if it's there.
+async fn row(engine: &Arc<Engine>, query: ThreadQuery) -> Option<ThreadSummary> {
+    let r = engine.handle(&Caller::User, Command::ListThreads { query: ThreadQuery { limit: Some(100), ..query } }).await.unwrap();
+    inbox_threads(r).into_iter().find(|t| t.subject == "Kickoff")
+}
+
+fn role(role: MailboxRole) -> ThreadQuery {
+    ThreadQuery { role: Some(role), ..Default::default() }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_inbox_row_leaves_out_a_deleted_draft() {
+    for (engine, fake, account, _dir) in each_account_kind().await {
+        let before = row(&engine, role(Inbox)).await.unwrap();
+        assert_eq!(before.message_count, 2);
+        // The newest message, unread, with text of its own.
+        let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+        let text = String::from_utf8(raw("reply", "Me <me@x.test>", "Re: Kickoff", Some("m1"))).unwrap().replace("10:00:00", "11:00:00").replace("Body of", "Secret plan for");
+        let draft = ctx.put_raw_message("reply", None, text.as_bytes(), Flags { draft: true, ..Default::default() }, &[("Drafts".into(), None)], None).unwrap();
+        let with = row(&engine, role(Inbox)).await.unwrap();
+        assert_eq!((with.message_count, with.latest_message_id.as_str()), (3, draft.as_str()), "a live draft counts");
+        assert!(with.snippet.contains("Secret plan"));
+
+        let undo = trash_drafts(&engine, &thread_of(&engine, &draft)).await;
+
+        let after = row(&engine, role(Inbox)).await.unwrap();
+        assert_eq!((after.message_count, after.unread_count), (2, before.unread_count));
+        assert_eq!((&after.snippet, &after.latest_message_id, &after.participants), (&before.snippet, &before.latest_message_id, &before.participants));
+        assert_eq!(after.last_date, with.last_date, "paging goes by the stored date");
+        let trash = engine.store().mailbox_by_role(&account, Trash).unwrap().unwrap().id;
+        assert!(after.mailbox_ids.contains(&trash), "deleting it still knows about the draft");
+        let in_trash = row(&engine, role(Trash)).await.unwrap();
+        assert_eq!(in_trash.message_count, 3);
+        assert!(in_trash.snippet.contains("Secret plan"));
+
+        engine.handle(&Caller::User, Command::Restore { placements: undo }).await.unwrap();
+        let undone = row(&engine, role(Inbox)).await.unwrap();
+        assert_eq!((undone.message_count, undone.snippet), (3, with.snippet));
+    }
+}
+
+/// The same lists as `trashed-drafts.test.ts`: the reader compares the row's
+/// count with what it shows, and reloads if they differ.
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_count_a_deleted_draft_only_in_lists_with_mail_in_trash() {
+    let (engine, fake, account, _dir) = setup_labels().await;
+    let draft = put_reply(&fake, "reply", "reply", true, &["Drafts", "Trash"]);
+    let trash = engine.store().mailbox_by_role(&account, Trash).unwrap().unwrap().id;
+    let search = |s: &str| ThreadQuery { search: Some(s.into()), ..Default::default() };
+    for (q, n) in [
+        (search("in:trash subject:kickoff"), 3),
+        (search("in:anywhere subject:kickoff"), 3),
+        (search("in:sent,trash"), 3),
+        (search("IN:\"Trash\""), 3),
+        (ThreadQuery { mailbox_id: Some(trash), ..Default::default() }, 3),
+        (search("subject:kickoff"), 2),
+        (search("-in:trash subject:kickoff"), 2),
+        (search("in:inbox"), 2),
+        (search("in:inbox,\"Trash\""), 2),
+        (search("in:inbox,anywhere"), 2),
+        (search("in:anywhere -in:anywhere subject:kickoff"), 2),
+        (search("-in:anywhere in:anywhere subject:kickoff"), 3),
+        (role(Inbox), 2),
+    ] {
+        let shown = format!("{q:?}");
+        assert_eq!(row(&engine, q).await.expect(&shown).message_count, n, "{shown}");
+    }
+    assert!(row(&engine, role(Drafts)).await.is_none());
+    assert_eq!(engine.store().get_thread_summary(&thread_of(&engine, &draft)).unwrap().unwrap().message_count, 3, "nothing stored changes");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_draft_shows_rather_than_its_copy_in_trash() {
+    let (engine, fake, _account, _dir) = setup().await;
+    let old = put_reply(&fake, "a", "same", true, &["Trash"]);
+    let live = put_reply(&fake, "b", "same", true, &["Drafts"]);
+    let t: Thread = serde_json::from_value(engine.handle(&Caller::User, Command::GetThread { thread_id: thread_of(&engine, &live) }).await.unwrap()).unwrap();
+    let ids: Vec<&String> = t.messages.iter().map(|m| &m.summary.id).collect();
+    assert!(ids.contains(&&live) && !ids.contains(&&old), "{ids:?}");
+    assert_eq!(row(&engine, role(Inbox)).await.unwrap().message_count as usize, ids.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_still_names_everyone_when_messages_share_an_id() {
+    let (engine, fake, _account, _dir) = setup().await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    for (rid, from) in [("c", "Carol <carol@x.test>"), ("m", "Mallory <mallory@x.test>")] {
+        ctx.put_raw_message(rid, None, &raw("same", from, "Re: Kickoff", Some("m1")), Flags { seen: true, ..Default::default() }, &[("INBOX".into(), None)], None).unwrap();
+    }
+    let before = row(&engine, role(Inbox)).await.unwrap();
+    put_reply(&fake, "reply", "reply", true, &["Trash"]);
+    let after = row(&engine, role(Inbox)).await.unwrap();
+    assert!(before.participants.iter().any(|p| p.email == "mallory@x.test"));
+    assert_eq!((after.participants, after.message_count), (before.participants, before.message_count));
+}
+
+/// A note to self has a copy in Sent and one in the Inbox, and another app can
+/// star just one of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_keeps_the_star_and_paperclip_of_either_copy() {
+    let (engine, fake, _account, _dir) = setup().await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    let note = String::from_utf8(raw("note", "Me <me@x.test>", "Re: Kickoff", Some("m1"))).unwrap();
+    let (head, body) = note.split_once("\r\n\r\n").unwrap();
+    let head = head.lines().filter(|l| !l.to_lowercase().starts_with("content-") && !l.to_lowercase().starts_with("mime-")).collect::<Vec<_>>().join("\r\n");
+    let with_file = format!(
+        "{head}\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n{body}\r\n--b\r\nContent-Type: application/pdf; name=a.pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nx\r\n--b--\r\n"
+    );
+    let seen = Flags { seen: true, ..Default::default() };
+    ctx.put_raw_message("n1", None, note.as_bytes(), seen.clone(), &[("Sent".into(), None)], None).unwrap();
+    ctx.put_raw_message("n2", None, with_file.replace("10:00:00", "10:00:30").as_bytes(), Flags { flagged: true, ..seen.clone() }, &[("INBOX".into(), None)], None).unwrap();
+    let before = row(&engine, role(Inbox)).await.unwrap();
+    assert_eq!((before.message_count, before.flagged, before.has_attachments), (3, true, true), "the two are copies");
+
+    put_reply(&fake, "reply", "reply", true, &["Trash"]);
+
+    let after = row(&engine, role(Inbox)).await.unwrap();
+    assert_eq!((after.message_count, after.flagged, after.has_attachments), (3, true, true));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_drafts_own_star_does_not_show() {
+    let (engine, fake, _account, _dir) = setup().await;
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    let flags = Flags { draft: true, seen: true, flagged: true, ..Default::default() };
+    ctx.put_raw_message("reply", None, &raw("reply", "Me <me@x.test>", "Re: Kickoff", Some("m1")), flags, &[("Trash".into(), None)], None).unwrap();
+    assert!(!row(&engine, role(Inbox)).await.unwrap().flagged);
+    assert!(row(&engine, role(Trash)).await.unwrap().flagged);
+}

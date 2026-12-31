@@ -27,6 +27,14 @@ impl ParsedQuery {
     pub fn names_mailbox(&self) -> bool {
         self.anywhere || self.conds.iter().any(|c| !c.negate && matches!(c.term, MsgTerm::InMailbox(_)))
     }
+
+    /// Whether the query looks in Trash: `in:anywhere`, `in:trash`, or one of
+    /// `folders`, the names of the accounts' Trash folders. The reader decides
+    /// the same way (`shown.ts`).
+    pub fn names_trash(&self, folders: &[String]) -> bool {
+        let trash = |v: &String| v.eq_ignore_ascii_case("trash") || folders.iter().any(|f| f.to_lowercase() == v.to_lowercase());
+        self.anywhere || self.conds.iter().any(|c| !c.negate && matches!(&c.term, MsgTerm::InMailbox(v) if v.iter().any(trash)))
+    }
 }
 
 fn parse_date(s: &str) -> Option<DateTime<Utc>> {

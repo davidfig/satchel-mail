@@ -23,6 +23,52 @@ pub(crate) fn visible_messages(store: &Store, thread_id: &str, cutoff: Option<Da
     Ok(msgs)
 }
 
+/// `msgs` with copies of one message, stored in several folders, counted once,
+/// as the store counts them. A draft gives way to the sent message, though it's
+/// older, or that would look unsent; and one in Trash to one that isn't.
+pub(crate) fn one_of_each(store: &Store, msgs: Vec<StoredMessage>) -> Result<Vec<StoredMessage>> {
+    let trash = trash_ids(store)?;
+    let rank = |m: &StoredMessage| if m.summary.flags.draft { 1 + in_any(m, &trash) as u8 } else { 0 };
+    let mut kept: HashSet<String> = HashSet::new();
+    for m in &msgs {
+        let copies = store.message_copies(&m.summary.id)?;
+        let better = |o: &StoredMessage| rank(o) < rank(m) && copies.contains(&o.summary.id);
+        if !copies.iter().any(|c| kept.contains(c)) && !msgs.iter().any(better) {
+            kept.insert(m.summary.id.clone());
+        }
+    }
+    Ok(msgs.into_iter().filter(|m| kept.contains(&m.summary.id)).collect())
+}
+
+fn trash_ids(store: &Store) -> Result<HashSet<String>> {
+    Ok(store.list_mailboxes(None)?.into_iter().filter(|m| m.role == MailboxRole::Trash).map(|m| m.id).collect())
+}
+
+fn in_any(m: &StoredMessage, mailboxes: &HashSet<String>) -> bool {
+    m.summary.mailbox_ids.iter().any(|id| mailboxes.contains(id))
+}
+
+/// `t` as the user's lists show it: drafts in Trash aren't counted, named or
+/// previewed, unless there's nothing else in it (0101). It keeps its folders,
+/// which say what deleting it does, and its date, which it's sorted by.
+pub(crate) fn without_trashed_drafts(store: &Store, t: ThreadSummary) -> Result<ThreadSummary> {
+    let trash = trash_ids(store)?;
+    let shows = |m: &StoredMessage| !(m.summary.flags.draft && in_any(m, &trash));
+    let all = visible_messages(store, &t.thread_id, None)?;
+    // A star or file on either copy of a message counts, as in the store.
+    let flagged = all.iter().any(|m| shows(m) && m.summary.flags.flagged);
+    let has_attachments = all.iter().any(|m| shows(m) && m.summary.has_attachments);
+    let mut msgs = one_of_each(store, all)?;
+    msgs.retain(shows);
+    // Copies are out already. Different messages can share a Message-ID, and
+    // `summarize` would take them for copies.
+    for m in &mut msgs {
+        m.message_id_hdr = None;
+    }
+    let Some(shown) = summarize(t.clone(), &msgs) else { return Ok(t) };
+    Ok(ThreadSummary { last_date: t.last_date, mailbox_ids: t.mailbox_ids, flagged, has_attachments, ..shown })
+}
+
 /// `t` as a caller with this date limit may see it: unchanged without one,
 /// else rebuilt from its messages inside the limit, or None if there are none.
 pub(crate) fn visible_summary(store: &Store, t: ThreadSummary, cutoff: Option<DateTime<Utc>>) -> Result<Option<ThreadSummary>> {

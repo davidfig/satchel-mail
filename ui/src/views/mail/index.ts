@@ -298,8 +298,7 @@ export class MailView {
     if (this.openThread) {
       const still = this.list.find(this.openThread.thread_id);
       if (still) this.openSummary = still;
-      if (still && still.message_count !== this.openThread.messages.length) void this.showThread(still.thread_id, false, true);
-      else if (still) void reader.redrawDrafts(this);
+      if (still) void reader.catchUp(this, still);
       // Gone from the list: if it was deleted (a discarded draft), close it.
       if (!still) void this.closeIfDeleted(this.openThread.thread_id);
     }

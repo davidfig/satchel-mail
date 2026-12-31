@@ -34,6 +34,7 @@ const { api } = await import('../src/api.ts');
 const { store } = await import('../src/state.ts');
 const reader = await import('../src/views/mail/reader.ts');
 const actions = await import('../src/views/mail/actions.ts');
+const { shownThread } = await import('../src/views/mail/shown.ts');
 
 const message = (id: string, boxes: string[], draft = false) => ({
   id, account_id: 'g', thread_id: 't', subject: 'Picnic', from: { name: draft ? 'Me' : 'Bob', email: draft ? 'me@x.test' : 'bob@x.test' },
@@ -95,10 +96,11 @@ test('it shows when the search or smart folder looks in Trash', async () => {
   store.state.smartFolders = [{ id: 's', name: 'Bin', query: 'picnic IN:"Trash"' }, { id: 'n', name: 'Not', query: '-in:trash picnic' }] as never;
   store.state.mailboxes = store.state.mailboxes.map((m) => (m.role === 'trash' ? { ...m, name: 'Deleted Items' } : m));
   const search = (query: string) => ({ kind: 'search', query, label: query });
-  for (const source of [search('in:trash picnic'), search('in:anywhere'), search('in:sent,trash'), search('in:"deleted items"'), { kind: 'smart', id: 's', label: 'Bin' }]) {
+  for (const source of [search('in:trash picnic'), search('in:anywhere'), search('in:sent,trash'), search('in:"deleted items"'), search('-in:anywhere in:anywhere'), { kind: 'smart', id: 's', label: 'Bin' }]) {
     assert.deepEqual((await open([RECEIVED, TRASHED], source)).shown, ['received', 'trashed'], JSON.stringify(source));
   }
-  for (const source of [search('picnic'), search('trash'), search('-in:trash'), { kind: 'smart', id: 'n', label: 'Not' }]) {
+  // The core counts the row for these; the same ones are in `deleting_drafts.rs`.
+  for (const source of [search('picnic'), search('trash'), search('-in:trash'), search('in:inbox,"Trash"'), search('in:inbox,anywhere'), search('in:"Clients, Trash"'), search('in:anywhere -in:anywhere'), { kind: 'smart', id: 'n', label: 'Not' }]) {
     assert.deepEqual((await open([RECEIVED, TRASHED], source)).shown, ['received'], JSON.stringify(source));
   }
 });
@@ -155,21 +157,31 @@ test('the open conversation redraws when its draft is put back or deleted, and o
   const serve = (messages: MessageDetail[]) => { a.getThread = async () => ({ ...view.openThread!, messages }); };
 
   serve([RECEIVED, gone, TRASHED]);
-  await reader.redrawDrafts(v as never);
+  await reader.catchUp(v as never, { message_count: shownThread(view.openThread!).messages.length } as never);
   serve([{ ...RECEIVED, mailbox_ids: ['t'] }, gone, TRASHED]);
-  await reader.redrawDrafts(v as never);
+  await reader.catchUp(v as never, { message_count: shownThread(view.openThread!).messages.length } as never);
   assert.equal(reloads, 0, 'nothing about the draft changed');
 
   serve([RECEIVED, gone, { ...TRASHED, mailbox_ids: ['d'] }]);
-  await reader.redrawDrafts(v as never);
+  await reader.catchUp(v as never, { message_count: shownThread(view.openThread!).messages.length } as never);
   assert.equal(reloads, 1);
 
   // IMAP: another device moved it, so it has a new id. A saved draft has one too.
   view.openThread = { ...view.openThread!, messages: [RECEIVED, LIVE] };
   serve([RECEIVED, message('saved', ['d'], true)]);
-  await reader.redrawDrafts(v as never);
+  await reader.catchUp(v as never, { message_count: shownThread(view.openThread!).messages.length } as never);
   assert.equal(reloads, 1);
   serve([RECEIVED, message('moved', ['t'], true)]);
-  await reader.redrawDrafts(v as never);
+  await reader.catchUp(v as never, { message_count: shownThread(view.openThread!).messages.length } as never);
   assert.equal(reloads, 2);
+});
+
+test('the open conversation reloads only when its row counts other than what shows', async () => {
+  const { view } = await open([RECEIVED, TRASHED]);
+  let reloads = 0;
+  const v = Object.assign(view, { showThread: async () => { reloads++; } });
+  await reader.catchUp(v as never, { message_count: 1 } as never);
+  assert.equal(reloads, 0, 'it would reload on every refresh');
+  await reader.catchUp(v as never, { message_count: 2 } as never);
+  assert.equal(reloads, 1, 'new mail arrived');
 });

@@ -1,7 +1,5 @@
 //! Reading mail: thread lists, messages, address suggestions.
 
-use std::collections::HashSet;
-
 use anyhow::Result;
 use base64::Engine as _;
 use satchel_api::*;
@@ -24,6 +22,8 @@ pub(crate) fn hides_trashed(role: MailboxRole) -> bool {
 /// mailbox, or the filter already has one, Trash and Junk are left out.
 pub(crate) fn apply_search(store: &Store, f: &mut ThreadFilter, search: &str) -> Result<()> {
     let p = crate::mail::search::parse_query(search);
+    let trash: Vec<String> = store.list_mailboxes(None)?.into_iter().filter(|m| m.role == MailboxRole::Trash).map(|m| m.name).collect();
+    f.lists_trash |= p.names_trash(&trash);
     if !p.names_mailbox() && f.mailbox_id.is_none() && f.role.is_none() {
         f.exclude_trash_junk = true;
     }
@@ -55,7 +55,15 @@ fn search_accounts(store: &Store, allowed: Option<Vec<String>>, terms: &[(Vec<St
 impl Engine {
     pub(crate) fn list_threads(&self, caller: &Caller, q: &ThreadQuery) -> Result<Vec<ThreadSummary>> {
         let f = self.thread_filter(caller, q)?;
-        let threads = self.store.list_threads(&f)?;
+        let mut threads = self.store.list_threads(&f)?;
+        // As the reader shows them. Agents get every message from `get_thread`.
+        if matches!(caller, Caller::User) && !f.lists_trash {
+            let ids: Vec<String> = threads.iter().map(|t| t.thread_id.clone()).collect();
+            let hiding = self.store.threads_with_trashed_drafts(&ids)?;
+            for t in threads.iter_mut().filter(|t| hiding.contains(&t.thread_id)) {
+                *t = crate::mail::visible::without_trashed_drafts(&self.store, t.clone())?;
+            }
+        }
         // Under a date limit each thread counts, names and previews only its
         // messages inside it (the filter already left out threads with none).
         let Some(cutoff) = self.cutoff(caller) else { return Ok(threads) };
@@ -94,6 +102,7 @@ impl Engine {
             listed = Some(m.role);
         }
         f.exclude_trash_junk = listed.is_some_and(hides_trashed);
+        f.lists_trash = listed == Some(MailboxRole::Trash);
         let mut accounts = q.account_id.clone().map(|a| vec![a]);
         if let Some(allowed) = self.allowed_accounts(caller) {
             accounts = Some(match accounts {
@@ -250,26 +259,10 @@ impl Engine {
     pub(crate) async fn get_thread(&self, caller: &Caller, thread_id: String) -> Result<Thread> {
         let t = self.store.get_thread_summary(&thread_id)?.ok_or_else(|| not_found("thread"))?;
         self.check_account(caller, &t.account_id, "thread")?;
-        let ids = self.store.thread_message_ids(&thread_id)?;
         let cutoff = self.cutoff(caller);
-        let mut rows = vec![];
-        for id in ids {
-            rows.extend(self.store.message_row(&id)?.filter(|r| cutoff.is_none_or(|c| r.summary.date >= c)));
-        }
         let mut messages = vec![];
-        let mut seen = HashSet::new();
-        for row in &rows {
-            let id = &row.summary.id;
-            // Collapse copies of the same message stored in several folders, as
-            // the thread's count does. A draft left over after sending gives way
-            // to the sent message, though it's older, or it would look unsent.
-            let copies = self.store.message_copies(id)?;
-            let sent = |r: &StoredMessage| row.summary.flags.draft && !r.summary.flags.draft && copies.contains(&r.summary.id);
-            if copies.iter().any(|c| seen.contains(c)) || rows.iter().any(sent) {
-                continue;
-            }
-            seen.insert(id.clone());
-            messages.push(self.message_detail(id, false).await?);
+        for row in crate::mail::visible::one_of_each(&self.store, crate::mail::visible::visible_messages(&self.store, &thread_id, cutoff)?)? {
+            messages.push(self.message_detail(&row.summary.id, false).await?);
         }
         // A thread with nothing inside the date limit is as good as missing,
         // and one that has something there doesn't show an older subject.

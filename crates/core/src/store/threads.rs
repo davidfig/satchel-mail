@@ -328,6 +328,23 @@ impl Store {
         })
     }
 
+    /// Which of these threads have a draft in Trash.
+    pub fn threads_with_trashed_drafts(&self, thread_ids: &[String]) -> Result<HashSet<String>> {
+        self.r(|c| {
+            let mut s = c.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM messages m JOIN message_mailboxes mm ON mm.message_id=m.id JOIN mailboxes mb ON mb.id=mm.mailbox_id
+                 WHERE m.thread_id=? AND m.draft=1 AND mb.role='trash')",
+            )?;
+            let mut out = HashSet::new();
+            for t in thread_ids {
+                if s.query_row([t], |r| r.get(0))? {
+                    out.insert(t.clone());
+                }
+            }
+            Ok(out)
+        })
+    }
+
     pub fn get_thread_summary(&self, id: &str) -> Result<Option<ThreadSummary>> {
         self.r(|c| {
             let Some(mut t) = c.query_row("SELECT * FROM threads WHERE id=?", [id], Self::thread_row).optional()? else { return Ok(None) };

@@ -154,6 +154,8 @@ pub struct ThreadFilter {
     pub role: Option<MailboxRole>,
     pub account_ids: Option<Vec<String>>,
     pub exclude_trash_junk: bool,
+    /// The list has mail in Trash: it's a Trash folder, or its search looks there.
+    pub lists_trash: bool,
     /// From a search. Plain terms must all hold for one message of the thread;
     /// a negated term must hold for none of them.
     pub conds: Vec<MsgCond>,

@@ -86,12 +86,14 @@ async function load(view: MailView, threadId: string, markRead: boolean) {
   }
 }
 
-/** Redraws the open conversation if one of its drafts was deleted or put back
- *  (Undo, another device): its message count, which `refresh` compares, stays
- *  the same. */
-export async function redrawDrafts(view: MailView) {
+/** Redraws the open conversation if its row in the list says it has changed.
+ *  The row counts the messages that show, so a draft deleted as other mail
+ *  arrives leaves the count alone: with a draft, it looks. */
+export async function catchUp(view: MailView, row: ThreadSummary) {
   const open = view.openThread;
-  if (!open?.messages.some((m) => m.flags.draft)) return;
+  if (!open) return;
+  if (row.message_count !== shownThread(open).messages.length) return view.showThread(open.thread_id, false, true);
+  if (!open.messages.some((m) => m.flags.draft)) return;
   const now = await api.getThread(open.thread_id).catch(() => null);
   if (now && view.openThread === open && draftsMoved(open, now)) await view.showThread(open.thread_id, false, true);
 }

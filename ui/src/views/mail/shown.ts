@@ -6,10 +6,22 @@ import type { MessageDetail, Thread } from '../../types';
 
 const trashedDraft = (m: MessageDetail) => m.flags.draft && m.mailbox_ids.some((id) => store.mailbox(id)?.role === 'trash');
 
-/** Whether a search looks in Trash: `in:trash`, a Trash folder's own name, or `in:anywhere`. */
+/** Whether a search looks in Trash: `in:trash`, a Trash folder's own name, or
+ *  `in:anywhere`. Read as the core reads it (`names_trash`): a value that
+ *  starts with a quote is one folder's name, commas and all. */
 function searchesTrash(query: string): boolean {
-  const names = new Set(['anywhere', 'trash', ...store.state.mailboxes.filter((m) => m.role === 'trash').map((m) => m.name.toLowerCase())]);
-  return tokens(query).some((t) => /^in:/i.test(t) && t.slice(3).toLowerCase().replaceAll('"', '').split(',').some((v) => names.has(v.trim())));
+  const names = new Set(['trash', ...store.state.mailboxes.filter((m) => m.role === 'trash').map((m) => m.name.toLowerCase())]);
+  let anywhere = false;
+  let named = false;
+  for (const t of tokens(query)) {
+    const [, not, value] = /^(-?)in:(.+)$/is.exec(t.toLowerCase()) ?? [];
+    if (!value) continue;
+    const bare = value.replace(/^"+|"+$/g, '');
+    // The last `anywhere` wins, `-in:anywhere` included.
+    if (bare === 'anywhere') anywhere = !not;
+    else if (!not) named ||= (value.startsWith('"') ? [bare] : bare.split(',').map((v) => v.trim())).some((v) => names.has(v));
+  }
+  return anywhere || named;
 }
 
 /** Whether the list on screen has mail in Trash. */
