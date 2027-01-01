@@ -11,6 +11,11 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.40 (2027-01-01)
+
+- Fixed: deleting a conversation again after a new reply came no longer erases the messages already in Trash. Mail is deleted for good only when all of it is in Trash, and Satchel always asks first.
+- Fixed: unsubscribing from a message that's already in Trash no longer deletes it for good.
+
 ## 0.1.39 (2027-01-01)
 
 - PDF attachments now open in Satchel's own document viewer, with pages, zoom and search (⌘F, or Ctrl+F on Windows and Linux). They look the same on every computer.
