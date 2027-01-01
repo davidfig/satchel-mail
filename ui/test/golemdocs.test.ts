@@ -25,6 +25,22 @@ describe('readFromViewer', () => {
   });
 });
 
+describe('readFromViewer: print', () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+
+  test('takes a PDF to print, and nothing else', () => {
+    const pdf = bytes('%PDF-1.7\n');
+    assert.deepEqual(readFromViewer({ type: 'golemdocs:print', name: 'x.pdf', bytes: pdf }), { type: 'golemdocs:print', bytes: pdf });
+    assert.equal(readFromViewer({ type: 'golemdocs:print', name: 'x.pdf', bytes: bytes('<html>') }), null);
+    assert.equal(readFromViewer({ type: 'golemdocs:print', name: 'x.pdf', bytes: new ArrayBuffer(0) }), null);
+    assert.equal(readFromViewer({ type: 'golemdocs:print', name: 'x.pdf', bytes: '%PDF-1.7' }), null);
+  });
+
+  test('reads that the PDF couldn’t be made', () => {
+    assert.deepEqual(readFromViewer({ type: 'golemdocs:printError', message: 'no' }), { type: 'golemdocs:printError', message: 'no' });
+  });
+});
+
 describe('readFromViewer: keys', () => {
   test('reads a key the viewer passes on, as KeyboardEvent has it', () => {
     const esc = { type: 'golemdocs:key', key: 'Escape', code: 'Escape', shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, repeat: false };

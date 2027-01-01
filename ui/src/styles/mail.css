@@ -206,3 +206,4 @@ pre.sent-preview { max-height: 40vh; overflow: auto; overflow-wrap: anywhere; ma
 .sent-preview-subject { overflow-wrap: anywhere; }
 /* The document viewer draws its own desk around the pages (0062). */
 .viewer-frame.doc-frame { background: transparent; }
+.print-frame { position: fixed; width: 0; height: 0; border: 0; visibility: hidden; }

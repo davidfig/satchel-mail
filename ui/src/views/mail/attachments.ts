@@ -1,7 +1,8 @@
 // Attachments: the chips under a message, and a viewer that shows them in the
-// reading pane: what the webview draws itself (images, PDFs, audio and video,
-// text) and, through golemdocs' sandboxed viewer, documents and web pages,
-// with Open (in its default app, desktop only) and Save beside it (0054, 0062).
+// reading pane: what the webview draws itself (images, audio and video, text)
+// and, through golemdocs' sandboxed viewer, PDFs, documents and web pages,
+// with Open (in its default app, desktop only) and Save beside it (0054, 0062,
+// 0103).
 
 import { api } from '../../api';
 import { h, icon, patch } from '../../lib/dom';
@@ -9,6 +10,7 @@ import { humanSize } from '../../lib/format';
 import { confirmDialog, contextMenu, errorToast, toast, type MenuItem } from '../../lib/ui';
 import { blobType, documentName, parseCsv, previewKind } from '../../lib/files';
 import { docViewer } from '../../lib/docviewer';
+import { printPdf } from '../../lib/print';
 import { transport } from '../../transport';
 import { followLink } from './message-body';
 import type { Attachment, MessageDetail } from '../../types';
@@ -43,15 +45,21 @@ function riskyOk(a: Attachment, verb: 'Open' | 'Download'): Promise<boolean> {
   return confirmDialog(`${verb} a risky file?`, `${a.filename} can run code or imitate a sign-in page when opened. Only ${verb.toLowerCase()} it if you were expecting it from this sender.`, `${verb} anyway`, true);
 }
 
-/** Opens the attachment in its default app (desktop). */
-async function openFile(messageId: string, a: Attachment) {
-  if (!(await riskyOk(a, 'Open'))) return;
+/** Opens the attachment in its default app (desktop), which goes by the name's extension. */
+async function openFile(messageId: string, a: Attachment, name?: string): Promise<boolean> {
+  if (!(await riskyOk(a, 'Open'))) return false;
   try {
     const f = await api.getAttachment(messageId, a.id);
-    await transport.host('open_file', { filename: f.filename, data_base64: f.data_base64 });
+    await transport.host('open_file', { filename: name ?? f.filename, data_base64: f.data_base64 });
+    return true;
   } catch (e) {
     errorToast(e);
+    return false;
   }
+}
+
+async function printInItsApp(messageId: string, a: Attachment, name: string) {
+  if (await openFile(messageId, a, name)) toast('Opened in its app. Print it from there.');
 }
 
 async function saveFile(messageId: string, a: Attachment) {
@@ -70,7 +78,11 @@ export async function saveBase64(filename: string, mime: string, b64: string) {
     if (path) toast(`Saved to ${path}`, { kind: 'success' });
     return;
   }
-  const url = URL.createObjectURL(new Blob([bytes(b64)], { type: mime }));
+  download(filename, mime, bytes(b64));
+}
+
+function download(filename: string, mime: string, data: BlobPart) {
+  const url = URL.createObjectURL(new Blob([data], { type: mime }));
   const link = h('a', { href: url, download: filename });
   document.body.appendChild(link);
   link.click();
@@ -198,9 +210,10 @@ export function openViewer(m: MessageDetail, start: Attachment, from?: Element |
       return patch(body, note, kind === 'csv' ? csvTable(text, a.filename.toLowerCase().endsWith('.tsv') ? '\t' : ',') : h('pre.viewer-text', text));
     }
     if (kind === 'document') {
+      const name = documentName(a);
       const viewer = docViewer({
         bytes: data,
-        name: documentName(a),
+        name,
         title: a.filename,
         // Keys the document doesn't use come back to the viewer's own keys
         // (Escape, ←/→, f), never to the app's mail shortcuts.
@@ -209,6 +222,14 @@ export function openViewer(m: MessageDetail, start: Attachment, from?: Element |
         onLink: (link) => {
           if (!followLink(link, true)) toast('Satchel doesn’t open this kind of link.');
         },
+        // Only a PDF: printing the other kinds takes fonts the viewer isn't built with.
+        // The desktop app's web view can't be counted on to print a PDF, so there its own app does.
+        onPrint: !/\.pdf$/i.test(name) ? undefined : transport.kind === 'tauri' ? () => void printInItsApp(m.id, a, name)
+          : (pdf) => printPdf(pdf, () => {
+            download(name, 'application/pdf', pdf);
+            toast('This browser can’t print it from here, so it was downloaded. Print it from there.');
+          }),
+        onPrintError: () => toast('Satchel couldn’t print this file. Save it and print it from another app.', { kind: 'error' }),
         onError: (message) => {
           if (mine !== seq) return;
           viewer.destroy();
@@ -223,24 +244,8 @@ export function openViewer(m: MessageDetail, start: Attachment, from?: Element |
     const failed = () => {
       if (mine === seq) patch(body, noPreview(m, a, 'Satchel can’t show this file here.'));
     };
-    if (kind === 'pdf') return patch(body, h('iframe.viewer-frame', { src: url, title: a.filename, on: { load: keysFromFrame } }));
     if (kind === 'image') return patch(body, h('div.viewer-media', h('img', { src: url, alt: a.filename, on: { error: failed } })));
     patch(body, h('div.viewer-media', h(kind, { src: url, controls: true, on: { error: failed } })));
-  }
-
-  /** Keys typed in the PDF go to its frame, never reaching us; WebKit's viewer
-   *  passes them to the frame's window, so Escape and `f` are caught there too
-   *  (arrows stay the PDF's). Chromium's viewer keeps them to itself. */
-  function keysFromFrame(e: Event) {
-    try {
-      (e.currentTarget as HTMLIFrameElement).contentWindow?.addEventListener('keydown', (k) => {
-        if (k.metaKey || k.ctrlKey || k.altKey) return;
-        if (k.key === 'Escape') close();
-        else if (k.key === 'f') toggleExpand();
-      });
-    } catch {
-      /* not ours to listen to */
-    }
   }
 
   void show();

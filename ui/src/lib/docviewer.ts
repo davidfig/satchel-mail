@@ -1,4 +1,4 @@
-// golemdocs' read-only document viewer (0062), in a frame of its own: Word,
+// golemdocs' read-only document viewer (0062), in a frame of its own: PDF, Word,
 // OpenDocument, Markdown, web pages and the rest, drawn from golemdocs' model
 // of the file rather than by the webview. The frame is sandboxed without
 // `allow-same-origin`, so a parser bug can reach nothing of the app's (its
@@ -18,6 +18,10 @@ export interface DocViewerOptions {
   title: string;
   onLink(url: string): void;
   onError(message: string): void;
+  /** Shows Print in the viewer's bar. A sandboxed frame can't print, so this
+   *  is given the document as a PDF, without its password if it had one. */
+  onPrint?(pdf: ArrayBuffer): void;
+  onPrintError?(message: string): void;
   onOpened?(info: Extract<FromViewer, { type: 'golemdocs:opened' }>): void;
   /** A key pressed in the document that the viewer had no use for (Escape,
    *  ←/→ when the pages fit, letters), as a keydown event dispatched nowhere. */
@@ -32,6 +36,17 @@ function dark(): boolean {
   const theme = document.documentElement.dataset.theme;
   return theme ? theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 }
+
+/** Print opens a dialog or another app, so it takes a press: one in a frame
+ *  counts for the page around it too. Once in two seconds at most, so a frame
+ *  gone bad can't turn one press into many. */
+function mayPrint(): boolean {
+  const now = performance.now();
+  if (navigator.userActivation?.isActive === false || now - printed < 2000) return false;
+  printed = now;
+  return true;
+}
+let printed = -Infinity;
 
 /** A frame showing one document. `destroy` removes it, which ends its
  *  worker and frees its GPU memory with it. */
@@ -64,13 +79,18 @@ export function docViewer(opts: DocViewerOptions): { el: HTMLIFrameElement; dest
       sent = true;
       window.clearTimeout(timer);
       const bytes = opts.bytes.slice().buffer;
-      const open: ToViewer = { type: 'golemdocs:open', bytes, name: opts.name, dark: dark(), locale: navigator.language };
+      const open: ToViewer = { type: 'golemdocs:open', bytes, name: opts.name, dark: dark(), locale: navigator.language, print: !!opts.onPrint };
       frame.contentWindow.postMessage(open, '*', [bytes]);
     } else if (m?.type === 'golemdocs:opened') opts.onOpened?.(m);
     else if (m?.type === 'golemdocs:error') fail(m.message);
     else if (m?.type === 'golemdocs:link') opts.onLink(m.url);
-    // Only while the frame has the focus, so a press is the user's, not the file's.
-    else if (m?.type === 'golemdocs:key' && document.activeElement === frame && document.hasFocus()) {
+    else if (m?.type === 'golemdocs:printError') opts.onPrintError?.(m.message);
+    // Only while the frame has the focus: the rest is for a press in the document.
+    else if (document.activeElement !== frame || !document.hasFocus()) return;
+    else if (m?.type === 'golemdocs:print') {
+      if (mayPrint()) opts.onPrint?.(m.bytes);
+    }
+    else if (m?.type === 'golemdocs:key') {
       const { type: _, ...init } = m;
       opts.onKey?.(new KeyboardEvent('keydown', { ...init, cancelable: true }));
     }

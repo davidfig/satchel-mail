@@ -1,6 +1,6 @@
 # 0062. Documents and web pages through golemdocs' sandboxed viewer
 
-- **Status:** Accepted
+- **Status:** Accepted; PDFs partly superseded by [0103](0103-pdfs-in-golemdocs-viewer.md)
 - **Date:** 2026-11-02
 - **Partly supersedes:** [0054](0054-attachment-viewer.md) (which files the viewer shows)
 

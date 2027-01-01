@@ -5,11 +5,11 @@
 
 // The build in ui/public/golemdocs/<GOLEMDOCS_BUILD>/. scripts/vendor-golemdocs
 // writes these two lines; change them by running it.
-export const GOLEMDOCS_COMMIT = '3f19d43a574a7dd4a6bdba30e243548dc04e6fbe';
-export const GOLEMDOCS_BUILD = '3f19d43a574a-bcf35f';
+export const GOLEMDOCS_COMMIT = '1739aac60178369574c8aa5e46e472ab036540bf';
+export const GOLEMDOCS_BUILD = '1739aac60178-bcf35f';
 
 /** Sent to the viewer once it is ready. `bytes` is transferred. */
-export type ToViewer = { type: 'golemdocs:open'; bytes: ArrayBuffer; name: string; dark?: boolean; locale?: string };
+export type ToViewer = { type: 'golemdocs:open'; bytes: ArrayBuffer; name: string; dark?: boolean; locale?: string; print?: boolean };
 
 /** What the viewer sends back. */
 export type FromViewer =
@@ -17,6 +17,8 @@ export type FromViewer =
   | { type: 'golemdocs:opened'; name: string; format: string; pages: number }
   | { type: 'golemdocs:error'; message: string }
   | { type: 'golemdocs:link'; url: string }
+  | { type: 'golemdocs:print'; bytes: ArrayBuffer }
+  | { type: 'golemdocs:printError'; message: string }
   | ({ type: 'golemdocs:key' } & HostKey);
 
 /** A key the viewer had no use for, passed on to us as `KeyboardEvent` has it. */
@@ -47,6 +49,10 @@ export function readFromViewer(data: unknown): FromViewer | null {
       const url = str(m.url, 8000);
       return url ? { type: m.type, url } : null;
     }
+    case 'golemdocs:print':
+      return isPdf(m.bytes) ? { type: m.type, bytes: m.bytes } : null;
+    case 'golemdocs:printError':
+      return { type: m.type, message: str(m.message) ?? '' };
     case 'golemdocs:key': {
       const key = str(m.key, 32);
       if (!key) return null;
@@ -56,6 +62,11 @@ export function readFromViewer(data: unknown): FromViewer | null {
     default:
       return null;
   }
+}
+
+/** Whether this is a PDF's bytes: its header is in the first kilobyte, as readers look for it. */
+function isPdf(v: unknown): v is ArrayBuffer {
+  return v instanceof ArrayBuffer && new TextDecoder('latin1').decode(new Uint8Array(v, 0, Math.min(1024, v.byteLength))).includes('%PDF-');
 }
 
 /** The viewer page under `base`, where the host serves `ui/public/golemdocs/`. */

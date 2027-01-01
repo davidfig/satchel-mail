@@ -1,1 +1,0 @@
-import"./viewer-B0drhn6H.js";import{P as t,a as n}from"./languages-BHyeHq6z.js";new TextEncoder;function c(r){try{return t.load(r),!1}catch(e){return e instanceof n}}function u(r,e){try{return t.load(r,{password:e}),!0}catch(o){return!(o instanceof n)}}export{t as PdfDocument,c as needsPassword,u as opensWith};

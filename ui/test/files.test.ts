@@ -8,8 +8,6 @@ const file = (filename: string, mime_type = 'application/octet-stream', risky = 
 
 describe('previewKind', () => {
   test('goes by type, then by extension', () => {
-    assert.equal(previewKind(file('scan', 'application/pdf')), 'pdf');
-    assert.equal(previewKind(file('Scan.PDF')), 'pdf');
     assert.equal(previewKind(file('photo', 'image/jpeg; name=photo')), 'image');
     assert.equal(previewKind(file('IMG_0001.HEIC')), 'image');
     assert.equal(previewKind(file('memo.m4a')), 'audio');
@@ -20,6 +18,9 @@ describe('previewKind', () => {
   });
 
   test('sends documents to golemdocs', () => {
+    assert.equal(previewKind(file('scan', 'application/pdf')), 'document');
+    assert.equal(previewKind(file('Scan.PDF')), 'document');
+    assert.equal(previewKind(file('scan.png', 'application/pdf')), 'document');
     assert.equal(previewKind(file('report.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')), 'document');
     assert.equal(previewKind(file('Old.DOC')), 'document');
     assert.equal(previewKind(file('minutes.odt')), 'document');
@@ -53,8 +54,8 @@ describe('previewKind', () => {
     assert.equal(previewKind(file('archive.zip')), null);
   });
 
-  test('leaves PDFs to the platform viewer', () => {
-    assert.equal(previewKind(file('scan.pdf', 'application/pdf')), 'pdf');
+  test('sends PDFs to golemdocs, never to the webview', () => {
+    assert.equal(previewKind(file('scan.pdf', 'application/pdf')), 'document');
   });
 });
 
@@ -68,12 +69,13 @@ describe('documentName', () => {
     assert.equal(documentName(file('Report', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')), 'Report.docx');
     assert.equal(documentName(file('minutes.final', 'application/vnd.oasis.opendocument.text; name=x')), 'minutes.final.odt');
     assert.equal(documentName(file('', 'text/markdown')), 'attachment.md');
+    assert.equal(documentName(file('scan', 'application/pdf')), 'scan.pdf');
+    assert.equal(documentName(file('Scan.PDF', 'application/octet-stream')), 'Scan.PDF');
   });
 });
 
 describe('blobType', () => {
   test('is only ever a type the webview shows, not one it runs', () => {
-    assert.equal(blobType('pdf', file('x.pdf', 'text/html')), 'application/pdf');
     assert.equal(blobType('text', file('x.txt', 'text/html')), 'text/plain');
     assert.equal(blobType('image', file('x.jpg')), 'image/jpeg');
     assert.equal(blobType('image', file('x.tif')), 'image/tiff');

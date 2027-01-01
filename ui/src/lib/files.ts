@@ -2,7 +2,7 @@
 
 import type { Attachment } from '../types';
 
-export type FileKind = 'image' | 'pdf' | 'audio' | 'video' | 'csv' | 'text' | 'document';
+export type FileKind = 'image' | 'audio' | 'video' | 'csv' | 'text' | 'document';
 
 const IMAGE = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'avif', 'heic', 'heif', 'tif', 'tiff', 'ico'];
 const AUDIO = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'opus', 'flac'];
@@ -12,14 +12,15 @@ const IMAGE_TYPES: Record<string, string> = { jpg: 'image/jpeg', tif: 'image/tif
 /** Pages a browser would run: risky to open, but golemdocs reads them into its
  *  own model, with no scripts and nothing fetched, so they can be shown (0062). */
 const WEB_PAGE = ['html', 'htm', 'xhtml', 'mht', 'mhtml', 'svg', 'svgz'];
-/** Documents golemdocs' viewer draws (its `sourceFromFile`): Word, OpenDocument,
+/** Documents golemdocs' viewer draws (its `sourceFromFile`): PDF, Word, OpenDocument,
  *  Rich Text, EPUB, notebooks, Markdown and the other markup formats. */
 const DOCUMENT = [
-  ...WEB_PAGE, 'docx', 'dotx', 'doc', 'dot', 'odt', 'fodt', 'rtf', 'epub', 'ipynb', 'md', 'markdown', 'tex', 'latex', 'adoc', 'asciidoc',
+  ...WEB_PAGE, 'pdf', 'docx', 'dotx', 'doc', 'dot', 'odt', 'fodt', 'rtf', 'epub', 'ipynb', 'md', 'markdown', 'tex', 'latex', 'adoc', 'asciidoc',
   'rst', 'org', 'wiki', 'mediawiki', 'textile', 'typ', 'dbk', 'docbook', 'nxml', 'jats', 'fb2', 'opml',
 ];
 /** The extension golemdocs needs, for a document whose name doesn't say. */
 const DOCUMENT_TYPES: Record<string, string> = {
+  'application/pdf': 'pdf',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
   'application/msword': 'doc',
   'application/vnd.oasis.opendocument.text': 'odt',
@@ -52,7 +53,6 @@ export function previewKind(a: Pick<Attachment, 'filename' | 'mime_type' | 'risk
   const ext = extension(a.filename);
   if (a.risky) return WEB_PAGE.includes(ext) ? 'document' : null;
   if (DOCUMENT.includes(ext)) return 'document';
-  if (mime === 'application/pdf' || ext === 'pdf') return 'pdf';
   if (DOCUMENT_TYPES[mime]) return 'document';
   if (mime.startsWith('image/') || IMAGE.includes(ext)) return 'image';
   if (mime.startsWith('audio/') || AUDIO.includes(ext)) return 'audio';
@@ -73,7 +73,6 @@ export function documentName(a: Pick<Attachment, 'filename' | 'mime_type'>): str
 /** The type a blob is given: never one the webview would run, only the kind we chose to show. */
 export function blobType(kind: FileKind, a: Attachment): string {
   const mime = a.mime_type.toLowerCase().split(';')[0].trim();
-  if (kind === 'pdf') return 'application/pdf';
   const ext = extension(a.filename);
   if (kind === 'image') return mime.startsWith('image/') ? mime : (IMAGE_TYPES[ext] ?? `image/${ext}`);
   if (kind === 'audio' || kind === 'video') return mime.startsWith(`${kind}/`) ? mime : `${kind}/${ext === 'mov' ? 'quicktime' : ext}`;
