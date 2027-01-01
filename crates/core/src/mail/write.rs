@@ -192,11 +192,13 @@ impl Engine {
         Ok(inbox.is_some_and(|i| r.mailboxes.iter().any(|(m, _, _)| *m == i.id)))
     }
 
-    /// Move messages to Trash, and delete for good the ones only there already.
-    /// A draft in Trash goes for good only if everything with it is in Trash
-    /// too: deleting its conversation from the Inbox offers Undo.
-    pub(crate) fn trash(&self, ids: &[String], actor: &str) -> Result<()> {
-        self.trash_only(&self.with_copies(ids)?, actor)
+    /// Move messages to Trash. Only if every one of them is there already, and
+    /// with `forever`, are they deleted for good (0104): a reply to a deleted
+    /// conversation mustn't take the rest with it. One that also has another
+    /// label stays, and so does a draft beside it. Returns how many would have
+    /// been deleted for good if `forever` had been given.
+    pub(crate) fn trash(&self, ids: &[String], forever: bool, actor: &str) -> Result<usize> {
+        self.trash_only(&self.with_copies(ids)?, forever, actor)
     }
 
     /// The conversations' messages in Drafts, as its list has them: not the
@@ -226,27 +228,38 @@ impl Engine {
 
     /// [`Self::trash`] for just these messages, leaving their copies alone: a
     /// draft that was sent can still have the sent message as its copy.
-    pub(crate) fn trash_only(&self, ids: &[String], actor: &str) -> Result<()> {
+    pub(crate) fn trash_only(&self, ids: &[String], forever: bool, actor: &str) -> Result<usize> {
         let mut groups = vec![];
+        let mut all_only_in_trash = true;
         let mut all_in_trash = true;
         for (account, refs) in self.group_by_account(ids)? {
             let trash = self.store.mailbox_by_role(&account, MailboxRole::Trash)?.ok_or_else(|| invalid("this account has no Trash folder"))?;
             let drafts = self.label_kept_in_trash(&account)?;
             let folder = std::slice::from_ref(&trash.id);
+            // Gmail can have one in Trash and the Inbox: that one is still to go.
+            let mut out_of_trash = vec![];
+            for role in [MailboxRole::Inbox, MailboxRole::Junk].into_iter().filter(|_| self.uses_labels(&account)) {
+                out_of_trash.extend(self.store.mailbox_by_role(&account, role)?.map(|m| m.id));
+            }
+            let is_in = |r: &MessageRef, m: &String| r.mailboxes.iter().any(|(x, _, _)| x == m);
+            all_in_trash &= refs.iter().all(|r| is_in(r, &trash.id) && !out_of_trash.iter().any(|m| is_in(r, m)));
             let (in_trash, rest): (Vec<MessageRef>, Vec<MessageRef>) = refs.into_iter().partition(|r| !r.flags.draft && only_in(r, folder, None));
             let (trashed_drafts, elsewhere): (Vec<MessageRef>, Vec<MessageRef>) = rest.into_iter().partition(|r| only_in(r, folder, drafts.as_ref()));
-            all_in_trash &= elsewhere.is_empty();
+            all_only_in_trash &= elsewhere.is_empty();
             groups.push((account, trash, in_trash, trashed_drafts, elsewhere));
         }
+        let mut unasked = 0;
         for (account, trash, in_trash, trashed_drafts, elsewhere) in groups {
             // A message is deleted for good only once every copy is in Trash;
             // until then its Trash copy stays and the others join it.
             let elsewhere_hdrs: HashSet<String> = elsewhere.iter().filter_map(|r| r.message_id_hdr.clone()).collect();
             let mut in_trash: Vec<MessageRef> = in_trash.into_iter().filter(|r| r.message_id_hdr.as_ref().is_none_or(|h| !elsewhere_hdrs.contains(h))).collect();
-            if all_in_trash {
+            if all_only_in_trash {
                 in_trash.extend(trashed_drafts);
             }
-            if !in_trash.is_empty() {
+            if all_in_trash && !forever {
+                unasked += in_trash.len();
+            } else if all_in_trash && !in_trash.is_empty() {
                 if actor != "user" {
                     return Err(forbidden("permanent deletion requires the user"));
                 }
@@ -268,7 +281,7 @@ impl Engine {
             self.store.recount_mailboxes(&account)?;
             self.emit(CoreEvent::MessagesChanged { account_id: account });
         }
-        Ok(())
+        Ok(unasked)
     }
 
     /// Mark everything unread in a mailbox (or every mailbox with a role) read.

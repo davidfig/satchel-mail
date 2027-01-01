@@ -108,3 +108,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0101 | [Delete in Drafts takes only the draft](0101-delete-in-drafts-takes-only-the-draft.md) | Accepted |
 | 0102 | [Undo for Discard](0102-undo-for-discard.md) | Accepted |
 | 0103 | [PDFs in golemdocs' viewer](0103-pdfs-in-golemdocs-viewer.md) | Accepted; partly supersedes 0054, 0062 |
+| 0104 | [Delete is for good only when everything is in Trash](0104-delete-is-for-good-only-with-all-in-trash.md) | Accepted |

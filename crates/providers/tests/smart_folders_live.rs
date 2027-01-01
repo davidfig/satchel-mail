@@ -117,7 +117,7 @@ impl Client {
                 ids.extend(self.message_ids(&t).await);
             }
             if !ids.is_empty() {
-                self.run(Command::Trash { message_ids: ids }).await;
+                self.run(Command::Trash { message_ids: ids, forever: true }).await;
             }
             self.sync_until("changes to reach the server", async |c| {
                 c.run(Command::ListOutbox).await.as_array().is_none_or(|ops| ops.is_empty())
@@ -201,7 +201,7 @@ async fn smart_folders_follow_real_mail() {
 
     // Mail in Trash leaves a folder unless the folder asks for it.
     let ids = carol.message_ids(&thread).await;
-    carol.run(Command::Trash { message_ids: ids }).await;
+    carol.run(Command::Trash { message_ids: ids, forever: false }).await;
     carol.sync_until("the move to Trash", async |c| c.in_folder(&from_bob).await.is_empty()).await;
     assert_eq!(carol.badge(&anywhere.id).await, 1);
 

@@ -108,12 +108,18 @@ export function inSpam(view: MailView, threads = view.targetThreads()): boolean 
   return threads.length > 0 && threads.every((t) => isJunk(t.mailbox_ids));
 }
 
-/** Whether deleting it is for good. Gmail leaves the Drafts label on a draft
- *  in Trash, so that doesn't count. The core checks each message itself. */
-function onlyInTrash(t: ThreadSummary): boolean {
-  const roles = t.mailbox_ids.map((m) => store.mailbox(m)?.role);
-  return roles.includes('trash') && roles.every((r) => r === 'trash' || r === 'drafts');
+const hasTrash = (t: ThreadSummary) => t.mailbox_ids.some((m) => store.mailbox(m)?.role === 'trash');
+
+/** Asks before mail is deleted for good. `stays`: whether Gmail has some of it
+ *  under another label too, so that it won't be. */
+function askForever(threads: ThreadSummary[], stays: boolean): Promise<boolean> {
+  const what = threads.length > 1 ? `The mail in these ${threads.length} conversations` : `The mail in “${threads[0].subject || '(no subject)'}”`;
+  return confirmDialog('Delete forever?', `${what} will be permanently deleted.${stays ? ' Messages that also have another label, such as Sent, will stay in Trash.' : ''}`, 'Delete', true);
 }
+
+/** A Delete that may be for good is being checked or asked about. */
+let asking = false;
+const STILL_ASKING = 'Not deleted: still checking the last Delete';
 
 /** Whether Delete takes only the drafts: in Drafts, where a row stands for the
  *  draft and not the mail it answers (0101). */
@@ -130,24 +136,52 @@ const MOVED: Partial<Record<Action, string>> = { archive: 'Archived', trash: 'Mo
 export async function act(view: MailView, kind: Action, threads = view.targetThreads()) {
   if (!threads.length) return;
   const moved = MOVED[kind];
-  // Deleting from Trash is for good: nothing to undo.
   const drafts = kind === 'trash' && onlyDrafts(threads);
-  const forever = kind === 'trash' && !drafts && threads.every(onlyInTrash);
-  if (forever && !(await confirmDialog('Delete forever?', 'These messages will be permanently deleted.', 'Delete', true))) return;
+  // Likely for good. Only the core can tell, so these stay on screen until it
+  // has, and the user has answered (0104).
+  const inTrash = kind === 'trash' && !drafts && threads.every(hasTrash);
+  if (inTrash && asking) return void toast(STILL_ASKING);
   const openId = [store.state.selectedThread, view.openThread?.thread_id].find((id) => id && threads.some((t) => t.thread_id === id));
   const back = { id: openId ?? threads[0].thread_id, open: !!openId };
   // Starts reading the open thread's ids synchronously, before removeNow closes it.
   const write = drafts
-    ? api.trashDrafts(threads.map((t) => t.thread_id)).then(({ undo }) => ({ note: '', undo }))
+    ? api.trashDrafts(threads.map((t) => t.thread_id)).then(({ undo }): Sent => ({ note: '', undo }))
     : send(kind, kind === 'unread' ? unreadIds(view, threads) : view.messageIds(threads, kind === 'trash' || kind === 'read'));
-  if (moved) removeNow(view, threads, write);
+  if (moved && !inTrash) removeNow(view, threads, write);
+  let mine = inTrash;
+  if (mine) asking = true;
   try {
-    const { note, undo } = await write;
+    let { note, undo, deleted, unasked } = await write;
+    if (unasked) {
+      // Nothing is deleted yet. If the row didn't show it was in Trash, the
+      // reader has moved on: open it again, so the question is about what's on screen.
+      if (!inTrash) {
+        if (asking) {
+          toast(STILL_ASKING);
+          return void view.refresh();
+        }
+        mine = asking = true;
+        await view.returnTo(back.id, back.open);
+        // Being in Trash, it's no longer in the Inbox's list to go back to.
+        if (back.open && view.list.indexOf(back.id) < 0) void view.showThread(back.id, false);
+      }
+      if (!(await askForever(threads, unasked.stays))) return;
+      // Read again: a reply the reader didn't have yet isn't in Trash, so then
+      // the core only moves that one there.
+      const now = await Promise.all(threads.map((t) => api.getThread(t.thread_id)));
+      const erase = api.trash(now.flatMap((t) => t.messages.map((m) => m.id)), true);
+      removeNow(view, threads, erase);
+      ({ undo, deleted } = await erase);
+    } else if (inTrash && undo.length) removeNow(view, threads, write);
     if (drafts && !undo.length) toast('Nothing was deleted: the draft is no longer in Drafts.');
-    else if (moved && undo.length && !forever) undoable(moved + note, () => restore(view, undo, back), { done: 'Moved back', ms: note ? 6000 : undefined });
+    else if (deleted) toast('Deleted forever');
+    else if (moved && undo.length) undoable(moved + note, () => restore(view, undo, back), { done: 'Moved back', ms: note ? 6000 : undefined });
+    else if (kind === 'trash') toast('Already in Trash');
     else if (moved) toast(moved + note, note ? { ms: 6000 } : {});
   } catch (e) {
     errorToast(e);
+  } finally {
+    if (mine) asking = false;
   }
   // Re-read the window: confirms the removal, or brings rows back if it failed.
   void view.refresh();
@@ -166,12 +200,25 @@ async function restore(view: MailView, placements: Placement[], back?: { id: str
   else void view.refresh();
 }
 
-/** Tells the core. Resolves once the change is committed there, with anything
- *  to add to the toast and, for archive and delete, how to undo it. */
-async function send(kind: Action, pending: Promise<string[]>): Promise<{ note: string; undo: Placement[] }> {
+interface Sent {
+  /** Something to add to the toast. */
+  note: string;
+  /** For archive and delete, how to undo it. */
+  undo: Placement[];
+  /** How many were deleted for good. */
+  deleted?: number;
+  /** Nothing was done: it would be for good, and the user hasn't agreed. */
+  unasked?: { stays: boolean };
+}
+
+/** Tells the core. Resolves once the change is committed there. */
+async function send(kind: Action, pending: Promise<string[]>): Promise<Sent> {
   const ids = await pending;
   if (kind === 'archive') return { note: '', undo: (await api.archive(ids)).undo };
-  if (kind === 'trash') return { note: '', undo: (await api.trash(ids)).undo };
+  if (kind === 'trash') {
+    const { undo, deletable, staying } = await api.trash(ids);
+    return { note: '', undo, unasked: deletable ? { stays: !!staying } : undefined };
+  }
   if (kind === 'read') await api.setFlags(ids, true, null);
   if (kind === 'unread') await api.setFlags(ids, false, null);
   return { note: await spamNote(kind, ids), undo: [] };
@@ -265,7 +312,7 @@ export async function unsubscribe(view: MailView, m: MessageDetail, inSpam: bool
       const t = view.list.find(m.thread_id) ?? (view.openSummary?.thread_id === m.thread_id ? view.openSummary : undefined);
       const write = api.trash(ids);
       if (t) removeNow(view, [t], write);
-      await write.then(() => toast(`${msg} Moved to Trash.`, { kind: 'success' }), errorToast);
+      await write.then(({ undo }) => toast(`${msg} ${undo.length ? 'Moved to' : 'Already in'} Trash.`, { kind: 'success' }), errorToast);
       void view.refresh();
       return;
     }

@@ -87,7 +87,9 @@ export const api = {
   emptyMailbox: (mailbox_id: Id | null, role: MailboxRole | null) => call<{ deleted: number }>('empty_mailbox', { mailbox_id, role }),
   move: (message_ids: Id[], mailbox_id: Id) => call<Moved>('move', { message_ids, mailbox_id }),
   archive: (message_ids: Id[]) => call<Moved>('archive', { message_ids }),
-  trash: (message_ids: Id[]) => call<Moved>('trash', { message_ids }),
+  /** Mail all in Trash already is deleted for good, but only with `forever`:
+   *  the user agreed to it (0104). */
+  trash: (message_ids: Id[], forever = false) => call<Moved>('trash', { message_ids, forever }),
   /** Moves only the drafts in these conversations to Trash (0101). */
   trashDrafts: (thread_ids: Id[]) => call<Moved>('trash_drafts', { thread_ids }),
   /** Moves one draft to Trash, leaving any copy it has (0102). */

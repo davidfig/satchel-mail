@@ -103,9 +103,9 @@ async fn deleting_the_conversation_later_keeps_the_draft_until_all_is_in_trash()
         let draft = put_reply(&fake, "reply", "reply", true, &["Drafts"]);
         let undo_draft = trash_drafts(&engine, &thread_of(&engine, &draft)).await;
         let ids: Vec<String> = ["r1", "r2", "reply"].iter().map(|r| engine.store().message_id_by_remote(&account, r).unwrap().unwrap()).collect();
-        let trash = || engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() });
+        let trash = |forever| engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone(), forever });
 
-        let r = trash().await.unwrap();
+        let r = trash(false).await.unwrap();
         all_sent(&engine).await;
         assert!(!fake.applied.lock().unwrap().iter().any(|a| a == "expunge"), "deleted for good without asking");
         for undo in [serde_json::from_value(r["undo"].clone()).unwrap(), undo_draft] {
@@ -115,8 +115,8 @@ async fn deleting_the_conversation_later_keeps_the_draft_until_all_is_in_trash()
         assert!(in_role(&engine, &account, "r1", Inbox));
 
         // From Trash, with all of it there, it can still go for good.
-        trash().await.unwrap();
-        trash().await.unwrap();
+        trash(false).await.unwrap();
+        trash(true).await.unwrap();
         assert!(ids.iter().all(|id| engine.store().message_row(id).unwrap().is_none()));
     }
 }

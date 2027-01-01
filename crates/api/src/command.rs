@@ -74,10 +74,18 @@ pub enum Command {
     /// one with that role. Returns {deleted}.
     EmptyMailbox { mailbox_id: Option<Id>, role: Option<MailboxRole> },
     /// Move, Archive and Trash return {ok, undo}: where each message (and
-    /// each of its copies) was before, to hand to `Restore`.
+    /// each of its copies) was before, to hand to `Restore`. If every message is
+    /// in Trash already, Trash deletes them for good, but only with `forever`,
+    /// which says the user agreed to that (0104). It also returns `deleted`,
+    /// and `deletable` and `staying`: without `forever`, how many it would have
+    /// deleted, and how many would stay in Trash as they have another label.
     Move { message_ids: Vec<Id>, mailbox_id: Id },
     Archive { message_ids: Vec<Id> },
-    Trash { message_ids: Vec<Id> },
+    Trash {
+        message_ids: Vec<Id>,
+        #[serde(default)]
+        forever: bool,
+    },
     /// Move the drafts in these conversations to Trash, and nothing else in
     /// them: what Delete does in Drafts (0101). Returns {ok, undo}, as Trash does.
     TrashDrafts { thread_ids: Vec<Id> },

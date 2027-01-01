@@ -164,20 +164,30 @@ impl Engine {
                 self.archive(&message_ids, &caller.actor())?;
                 ok(json!({ "ok": true, "undo": undo }))
             }
-            Command::Trash { message_ids } => {
+            Command::Trash { message_ids, forever } => {
                 self.require_full()?;
                 let mut undo = self.placements(&message_ids)?;
-                self.trash(&message_ids, &caller.actor())?;
-                // What was in Trash already is deleted for good: nothing to undo.
-                undo.retain(|p| !matches!(self.store.message_ref(&p.message_id), Ok(None)));
-                ok(json!({ "ok": true, "undo": undo }))
+                let asked_about = undo.len();
+                let deletable = self.trash(&message_ids, forever, &caller.actor())?;
+                // Undo is only for what moved: not mail that stayed in Trash,
+                // or that was deleted from there for good.
+                let mut deleted = 0;
+                undo.retain(|p| match self.store.message_ref(&p.message_id) {
+                    Ok(Some(r)) => r.mailboxes.len() != p.mailbox_ids.len() || r.mailboxes.iter().any(|(m, _, _)| !p.mailbox_ids.contains(m)),
+                    Ok(None) => {
+                        deleted += 1;
+                        false
+                    }
+                    Err(_) => true,
+                });
+                ok(json!({ "ok": true, "undo": undo, "deleted": deleted, "deletable": deletable, "staying": if deletable > 0 { asked_about - deletable } else { 0 } }))
             }
             Command::TrashDrafts { thread_ids } => {
                 self.require_user(caller)?;
                 self.require_full()?;
                 let drafts = self.drafts_in(&thread_ids)?;
                 let undo = self.placements_of(&drafts)?;
-                self.trash_only(&drafts, &caller.actor())?;
+                self.trash_only(&drafts, false, &caller.actor())?;
                 ok(json!({ "ok": true, "undo": undo }))
             }
             Command::TrashDraft { message_id } => {
@@ -185,7 +195,7 @@ impl Engine {
                 self.require_full()?;
                 let draft = self.not_in_trash(message_id)?;
                 let undo = self.placements_of(&draft)?;
-                self.trash_only(&draft, &caller.actor())?;
+                self.trash_only(&draft, false, &caller.actor())?;
                 ok(json!({ "ok": true, "undo": undo }))
             }
             Command::Restore { placements } => {

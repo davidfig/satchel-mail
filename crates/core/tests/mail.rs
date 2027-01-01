@@ -159,7 +159,7 @@ async fn smart_folders_search_every_folder() {
 
     // Trash is left out unless the folder asks for it.
     let invoice = engine.store().message_id_by_remote(&account, "r3").unwrap().unwrap();
-    engine.handle(&user, Command::Trash { message_ids: vec![invoice] }).await.unwrap();
+    engine.handle(&user, Command::Trash { message_ids: vec![invoice], forever: false }).await.unwrap();
     assert!(threads(&bills.id, None).await.is_empty());
     let mut anywhere = bills.clone();
     anywhere.query = "from:bill in:anywhere".into();
@@ -317,12 +317,12 @@ async fn deleting_a_message_moves_every_copy_and_keeps_the_one_in_trash() {
     let (engine, fake, account, _dir) = setup().await;
     let (in_trash, archived) = two_copies(&fake, &engine, &account, "Trash", "Archive").await;
     // The copy on screen happens to be the one already in Trash.
-    engine.handle(&Caller::User, Command::Trash { message_ids: vec![in_trash.clone()] }).await.unwrap();
+    engine.handle(&Caller::User, Command::Trash { message_ids: vec![in_trash.clone()], forever: false }).await.unwrap();
     assert!(in_role(&engine, &account, "c2", MailboxRole::Trash), "the other copy goes to Trash");
     assert!(!in_role(&engine, &account, "c2", MailboxRole::Archive));
     assert!(engine.store().message_ref(&in_trash).unwrap().is_some(), "nothing is deleted forever while a copy was elsewhere");
     // Deleting again, now that every copy is in Trash, deletes for good.
-    engine.handle(&Caller::User, Command::Trash { message_ids: vec![archived.clone()] }).await.unwrap();
+    engine.handle(&Caller::User, Command::Trash { message_ids: vec![archived.clone()], forever: true }).await.unwrap();
     assert!(engine.store().message_ref(&in_trash).unwrap().is_none());
     assert!(engine.store().message_ref(&archived).unwrap().is_none());
 }

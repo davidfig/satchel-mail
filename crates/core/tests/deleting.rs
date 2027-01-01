@@ -40,7 +40,7 @@ async fn deleting_from_spam_takes_it_out_of_spam() {
     for (engine, fake, account, _dir) in each_account_kind().await {
         let ids = deliver_and_sync(&engine, &fake, &account, &[("j1", "Win", "Junk"), ("j2", "Win again", "Junk")]).await;
 
-        engine.handle(&Caller::User, Command::Trash { message_ids: vec![ids[0].clone()] }).await.unwrap();
+        engine.handle(&Caller::User, Command::Trash { message_ids: vec![ids[0].clone()], forever: false }).await.unwrap();
 
         assert_eq!(in_list(&engine, Junk).await, vec!["Win again"], "the list re-read after a delete no longer has it");
         assert!(in_list(&engine, Trash).await.contains(&"Win".to_string()));
@@ -52,7 +52,7 @@ async fn gmail_is_told_to_take_a_deleted_message_out_of_spam() {
     let (engine, fake, account, _dir) = setup_labels().await;
     let ids = deliver_and_sync(&engine, &fake, &account, &[("j1", "Win", "Junk")]).await;
 
-    engine.handle(&Caller::User, Command::Trash { message_ids: ids }).await.unwrap();
+    engine.handle(&Caller::User, Command::Trash { message_ids: ids, forever: false }).await.unwrap();
 
     wait_for(|| !fake.labels.lock().unwrap().is_empty()).await;
     let (add, remove) = fake.labels.lock().unwrap()[0].clone();
@@ -67,7 +67,7 @@ async fn spam_and_delete_stays_gone_after_a_sync() {
 
         // What the Spam button does on mail already in Spam.
         engine.handle(&Caller::User, Command::MarkSpam { message_ids: ids.clone() }).await.unwrap();
-        engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap();
+        engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone(), forever: false }).await.unwrap();
         assert!(in_list(&engine, Junk).await.is_empty());
 
         // Sync runs the sender rules, which mustn't file it under Spam again.
@@ -88,7 +88,7 @@ async fn gmail_keeps_a_deleted_messages_labels_but_only_trash_lists_it() {
     let in_receipts = Command::ListThreads { query: ThreadQuery { mailbox_id: Some(receipts.clone()), limit: Some(100), ..Default::default() } };
     assert_eq!(subjects(&engine, in_receipts.clone()).await, vec!["Your receipt"]);
 
-    engine.handle(&Caller::User, Command::Trash { message_ids: ids }).await.unwrap();
+    engine.handle(&Caller::User, Command::Trash { message_ids: ids, forever: false }).await.unwrap();
 
     assert!(subjects(&engine, in_receipts).await.is_empty());
     assert!(in_list(&engine, Sent).await.is_empty());
@@ -141,7 +141,7 @@ async fn a_sync_during_a_delete_cant_put_messages_back() {
                 ctx.set_memberships_remote(r, &[("Junk".into(), None)]).unwrap();
             }
         },
-        || async { engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap(); },
+        || async { engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone(), forever: false }).await.unwrap(); },
     )
     .await;
 
@@ -187,7 +187,7 @@ async fn a_sync_during_a_permanent_delete_cant_store_messages_again() {
                 ctx.put_raw_message(r, None, &raw(r, "Spammer <x@evil.test>", r, None), Flags::default(), &[("Trash".into(), None)], None).unwrap();
             }
         },
-        || async { engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap(); },
+        || async { engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone(), forever: true }).await.unwrap(); },
     )
     .await;
 
@@ -201,7 +201,7 @@ async fn a_sync_during_a_permanent_delete_cant_store_messages_again() {
 async fn the_server_catching_up_leaves_a_deleted_message_deleted() {
     let (engine, fake, account, _dir, ids, ctx) = queued_up(1).await;
 
-    engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap();
+    engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone(), forever: false }).await.unwrap();
     // Still on its way: the server says Spam, and the delete stands.
     ctx.set_memberships_remote("j0", &[("Junk".into(), None)]).unwrap();
     assert!(in_list(&engine, Junk).await.is_empty());
@@ -245,7 +245,7 @@ async fn undoing_a_delete_or_archive_puts_mail_back() {
         let ids = deliver_and_sync(&engine, &fake, &account, &[("i1", "Lunch", "INBOX"), ("i2", "Dinner", "INBOX")]).await;
         let has = |list: Vec<String>, s: &str| list.contains(&s.to_string());
 
-        let r = engine.handle(&Caller::User, Command::Trash { message_ids: vec![ids[0].clone()] }).await.unwrap();
+        let r = engine.handle(&Caller::User, Command::Trash { message_ids: vec![ids[0].clone()], forever: false }).await.unwrap();
         assert!(!has(in_list(&engine, Inbox).await, "Lunch"));
         let undo: Vec<Placement> = serde_json::from_value(r["undo"].clone()).unwrap();
         engine.handle(&Caller::User, Command::Restore { placements: undo }).await.unwrap();
@@ -328,17 +328,66 @@ async fn undo_says_so_when_the_message_is_gone() {
     assert!(in_list(&engine, Inbox).await.contains(&"Invoice".to_string()), "the one it still has goes back");
 }
 
-/// A reply came to a conversation already in Trash. Deleting both deletes the
-/// old message for good, so Undo is only about the reply, and it worked.
+/// A reply came to a conversation already in Trash. Deleting both moves the
+/// reply; the older message stays in Trash, and only a delete with everything
+/// in Trash is for good.
 #[tokio::test(flavor = "multi_thread")]
-async fn undo_leaves_out_what_the_delete_removed_for_good() {
+async fn deleting_a_conversation_again_keeps_what_is_already_in_trash() {
     for (engine, fake, account, _dir) in each_account_kind().await {
-        let ids = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "Trash"), ("i2", "Alarm reply", "INBOX")]).await;
-        let r = engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap();
+        let ids = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await;
+        trash_all(&engine, &ids).await;
+        deliver(&fake, "i2", raw("i2", "Spammer <x@evil.test>", "Re: Alarm bill", Some("i1")), "INBOX");
+        engine.handle(&Caller::User, Command::SyncNow { account_id: None }).await.unwrap();
+        wait_for(|| engine.store().message_id_by_remote(&account, "i2").unwrap().is_some()).await;
+        let ids = [ids[0].clone(), engine.store().message_id_by_remote(&account, "i2").unwrap().unwrap()];
+        assert_eq!(engine.store().thread_of(&ids[0]).unwrap(), engine.store().thread_of(&ids[1]).unwrap(), "one conversation");
+
+        let r = engine.handle(&Caller::User, Command::Trash { message_ids: ids.to_vec(), forever: false }).await.unwrap();
+        wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+        assert!(!fake.applied.lock().unwrap().iter().any(|a| a == "expunge"), "deleted for good on the server");
+        assert!(in_role(&engine, &account, "i1", Trash) && in_role(&engine, &account, "i2", Trash));
+
         let placements: Vec<Placement> = serde_json::from_value(r["undo"].clone()).unwrap();
-        assert_eq!(placements.iter().map(|p| &p.message_id).collect::<Vec<_>>(), [&ids[1]]);
+        assert_eq!(placements.iter().map(|p| &p.message_id).collect::<Vec<_>>(), [&ids[1]], "only the reply moved");
         undo(&engine, placements).await;
-        assert!(in_list(&engine, Inbox).await.contains(&"Alarm reply".to_string()));
+        assert!(in_role(&engine, &account, "i2", Inbox), "the reply is back");
+        assert!(in_role(&engine, &account, "i1", Trash), "the older message stays where it was");
+
+        // With all of it in Trash it can go for good, once the user says so.
+        trash_all(&engine, &ids).await;
+        let r = engine.handle(&Caller::User, Command::Trash { message_ids: ids.to_vec(), forever: false }).await.unwrap();
+        assert_eq!((&r["undo"], &r["deleted"], &r["deletable"]), (&json!([]), &json!(0), &json!(2)));
+        assert!(ids.iter().all(|id| engine.store().message_row(id).unwrap().is_some()), "deleted for good without asking");
+        let r = erase_all(&engine, &ids).await;
+        assert!(ids.iter().all(|id| engine.store().message_row(id).unwrap().is_none()));
+        assert_eq!((&r["undo"], &r["deleted"]), (&json!([]), &json!(2)), "nothing to undo");
+    }
+}
+
+/// "Yes, forever" was about mail in Trash. What isn't only moves there, such as
+/// Gmail mail in Trash and the Inbox at once, and the rest stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn forever_still_erases_nothing_while_some_is_outside_trash() {
+    let (engine, fake, account, _dir) = setup_labels().await;
+    let ids = deliver_and_sync(&engine, &fake, &account, &[("i1", "Old news", "Trash"), ("i2", "Alarm bill", "INBOX")]).await;
+    let (inbox, trash) = (Inbox, Trash);
+    let mb = |role| engine.store().mailbox_by_role(&account, role).unwrap().unwrap().id;
+    engine.store().set_memberships(&ids[1], &[(mb(inbox), None), (mb(trash), None)]).unwrap();
+    let r = erase_all(&engine, &ids).await;
+    assert_eq!((&r["deleted"], r["undo"].as_array().unwrap().len()), (&json!(0), 1));
+    assert!(in_role(&engine, &account, "i1", Trash) && in_role(&engine, &account, "i2", Trash) && !in_role(&engine, &account, "i2", Inbox));
+}
+
+/// The same with several conversations selected: one in Trash stays there when
+/// another isn't.
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_several_conversations_keeps_the_one_already_in_trash() {
+    for (engine, fake, account, _dir) in each_account_kind().await {
+        let ids = deliver_and_sync(&engine, &fake, &account, &[("i1", "Old news", "Trash"), ("i2", "Alarm bill", "INBOX")]).await;
+        trash_all(&engine, &ids).await;
+        wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+        assert!(in_role(&engine, &account, "i1", Trash) && in_role(&engine, &account, "i2", Trash));
+        assert!(!fake.applied.lock().unwrap().iter().any(|a| a == "expunge"));
     }
 }
 
@@ -437,7 +486,7 @@ fn drafts_mailbox(engine: &Engine, account: &str) -> Mailbox {
 }
 
 async fn trash(engine: &Arc<Engine>, id: &str) -> Vec<Placement> {
-    let r = engine.handle(&Caller::User, Command::Trash { message_ids: vec![id.into()] }).await.unwrap();
+    let r = engine.handle(&Caller::User, Command::Trash { message_ids: vec![id.into()], forever: false }).await.unwrap();
     serde_json::from_value(r["undo"].clone()).unwrap()
 }
 
@@ -494,7 +543,7 @@ async fn a_gmail_draft_in_trash_can_be_deleted_forever() {
             let r = engine.handle(&Caller::User, Command::EmptyMailbox { mailbox_id: None, role: Some(Trash) }).await.unwrap();
             assert_eq!(r["deleted"], 1);
         } else {
-            trash(&engine, &id).await;
+            erase_all(&engine, std::slice::from_ref(&id)).await;
         }
         assert!(engine.store().message_id_by_remote(&account, "d1").unwrap().is_none(), "empty: {empty}");
         assert!(in_list(&engine, Drafts).await.is_empty());
@@ -540,7 +589,7 @@ async fn conversation_with_draft(labels: &[&str]) -> (Arc<Engine>, Arc<Fake>, St
 #[tokio::test(flavor = "multi_thread")]
 async fn deleting_a_conversation_keeps_its_draft_that_is_already_in_trash() {
     let (engine, fake, _account, _dir, ids) = conversation_with_draft(&["Drafts", "Trash"]).await;
-    let r = engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap();
+    let r = engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone(), forever: false }).await.unwrap();
     wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
     assert!(engine.store().message_row(&ids[2]).unwrap().is_some());
     assert!(!fake.applied.lock().unwrap().iter().any(|a| a == "expunge"));
@@ -550,16 +599,21 @@ async fn deleting_a_conversation_keeps_its_draft_that_is_already_in_trash() {
     assert_eq!(in_list(&engine, Trash).await, ["Kickoff"]);
     // With all of it in Trash, deleting it there is for good.
     trash_all(&engine, &ids).await;
-    trash_all(&engine, &ids).await;
+    erase_all(&engine, &ids).await;
     assert!(ids.iter().all(|id| engine.store().message_row(id).unwrap().is_none()));
 }
 
-async fn trash_all(engine: &Arc<Engine>, ids: &[String]) {
-    engine.handle(&Caller::User, Command::Trash { message_ids: ids.to_vec() }).await.unwrap();
+/// What Delete does once the user has agreed to delete for good.
+async fn erase_all(engine: &Arc<Engine>, ids: &[String]) -> Value {
+    engine.handle(&Caller::User, Command::Trash { message_ids: ids.to_vec(), forever: true }).await.unwrap()
 }
 
-/// Gmail keeps Sent on your reply in Trash; the rest of its conversation can
-/// still be deleted from there, as before.
+async fn trash_all(engine: &Arc<Engine>, ids: &[String]) {
+    engine.handle(&Caller::User, Command::Trash { message_ids: ids.to_vec(), forever: false }).await.unwrap();
+}
+
+/// Gmail keeps Sent on your reply in Trash. It counts as in Trash, so the rest
+/// of its conversation can still be deleted from there, as before.
 #[tokio::test(flavor = "multi_thread")]
 async fn received_mail_in_trash_is_deleted_forever_even_beside_your_reply() {
     let (engine, fake, account, _dir) = setup_labels().await;
@@ -567,7 +621,11 @@ async fn received_mail_in_trash_is_deleted_forever_even_beside_your_reply() {
     let ctx = fake.ctx.lock().unwrap().clone().unwrap();
     ctx.put_raw_message("t2", None, &raw("t2", "Me <me@x.test>", "Re: Question", Some("t1")), Flags::default(), &[("Sent".into(), None), ("Trash".into(), None)], None).unwrap();
     let reply = engine.store().message_id_by_remote(&account, "t2").unwrap().unwrap();
-    trash_all(&engine, &[ids[0].clone(), reply.clone()]).await;
+    let both = [ids[0].clone(), reply.clone()];
+    let r = engine.handle(&Caller::User, Command::Trash { message_ids: both.to_vec(), forever: false }).await.unwrap();
+    assert_eq!((&r["deletable"], &r["staying"]), (&json!(1), &json!(1)), "what to ask about");
+    let r = erase_all(&engine, &both).await;
+    assert_eq!((&r["undo"], &r["deleted"]), (&json!([]), &json!(1)), "nothing moved, one deleted");
     assert!(engine.store().message_row(&ids[0]).unwrap().is_none());
     assert!(engine.store().message_row(&reply).unwrap().is_some());
 }

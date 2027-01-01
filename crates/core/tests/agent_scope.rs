@@ -271,7 +271,7 @@ async fn agents_can_never_run_write_commands() {
         Command::Send { draft: send_draft(&account), version: None },
         Command::SaveDraft { draft: send_draft(&account) },
         Command::DeleteDraft { draft_id: "d".into() },
-        Command::Trash { message_ids: ids.clone() },
+        Command::Trash { message_ids: ids.clone(), forever: false },
         Command::Archive { message_ids: ids.clone() },
         Command::Move { message_ids: ids.clone(), mailbox_id: mb.clone() },
         Command::SetFlags { message_ids: ids.clone(), seen: Some(true), flagged: None },

@@ -31,6 +31,11 @@ export interface Placement {
 export interface Moved {
   ok: true;
   undo: Placement[];
+  /** Trash only (0104): how many were deleted for good; or, as the user
+   *  hadn't agreed to that, how many would be and how many would stay. */
+  deleted?: number;
+  deletable?: number;
+  staying?: number;
 }
 
 export interface ThreadSummary {

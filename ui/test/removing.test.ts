@@ -49,11 +49,11 @@ function fakeServer(ids: string[]) {
   a.countThreads = async () => ({ total: server.length });
   a.listThreads = async (q: { limit: number; offset: number }) => server.slice(q.offset, q.offset + q.limit).map(row);
   a.getThread = async (id: string) => ({ thread_id: id, messages: [{ id, flags: {}, mailbox_ids: [] }] });
-  const write = (ids: string[]) => new Promise<void>((resolve, reject) => {
+  const write = (ids: string[]) => new Promise((resolve, reject) => {
     writes.push({
       commit: () => {
         server = server.filter((t) => !ids.includes(t));
-        resolve();
+        resolve({ ok: true, undo: [] });
       },
       fail: () => reject(new Error('nope')),
     });
@@ -90,6 +90,13 @@ async function viewOf(open: string | null, cursor = -1) {
     messageIds: (ts: ThreadSummary[], hidden?: boolean) => actions.messageIds(view as never, ts, hidden),
     targetThreads: () => actions.targetThreads(view as never),
     refresh: () => view.list.refresh(0, 100),
+    async returnTo(id: string, open: boolean) {
+      await view.refresh();
+      const i = view.list.indexOf(id);
+      if (i < 0) return;
+      view.cursor = i;
+      if (open) void view.showThread(id);
+    },
   };
   store.set({ selectedThread: open });
   await view.list.reset();
@@ -280,29 +287,38 @@ describe('the reader moves on to the next conversation', () => {
 
 describe('deleting a Gmail draft, which keeps its Drafts label in Trash', () => {
   const box = (id: string, role: string) => ({ id, role, account_id: 'g', name: id });
-  /** Deletes a conversation in these mailboxes; whether it asked first. */
-  const asks = async (mailbox_ids: string[]) => {
+  /** Deletes a conversation in these mailboxes, where the core would delete
+   *  this many for good; whether it asked first. */
+  const asks = async (mailbox_ids: string[], deletable: number) => {
     store.state.mailboxes = [box('d', 'drafts'), box('t', 'trash'), box('s', 'sent')] as never;
     fakeServer(['a']);
-    const view = await viewOf(null, 0);
-    const done = act(view as never, 'trash', [{ ...row('a'), mailbox_ids }]);
+    const sent: boolean[] = [];
+    (api as unknown as Record<string, unknown>).trash = async (_: string[], forever = false) => {
+      sent.push(forever);
+      return { ok: true, undo: [], deleted: forever ? deletable : 0, deletable: forever ? 0 : deletable };
+    };
+    const done = act((await viewOf(null, 0)) as never, 'trash', [{ ...row('a'), mailbox_ids }]);
     await settle();
-    const asked = writes.length === 0;
-    if (asked) dom.document.querySelector('.modal button.danger, .modal button.primary')!.dispatchEvent(new dom.Event('click', { bubbles: true }));
-    await commit();
+    assert.deepEqual(sent, [false], 'for good before the user agreed');
+    const ok = dom.document.querySelector('.modal button.danger');
+    ok?.dispatchEvent(new dom.Event('click', { bubbles: true }));
     await done;
-    return asked;
+    assert.equal(sent.length, ok ? 2 : 1);
+    return !!ok;
   };
 
   test('from Drafts moves it to Trash without asking', async () => {
-    assert.equal(await asks(['d']), false);
+    assert.equal(await asks(['d'], 0), false);
   });
   test('from Trash asks first, as it is for good', async () => {
-    assert.equal(await asks(['t', 'd']), true);
-    assert.equal(await asks(['t']), true);
+    assert.equal(await asks(['t', 'd'], 1), true);
+    assert.equal(await asks(['t'], 1), true);
   });
   test('a conversation also filed elsewhere is not deleted for good', async () => {
-    assert.equal(await asks(['t', 's']), false);
+    assert.equal(await asks(['t', 's'], 0), false);
+  });
+  test('nor one in Trash whose reply draft is still in Drafts', async () => {
+    assert.equal(await asks(['t', 'd'], 0), false);
   });
 });
 
@@ -356,5 +372,104 @@ describe('Delete on a conversation with a reply draft', () => {
   });
   test('on a conversation without a draft, opened while in Drafts, takes the conversation', async () => {
     assert.deepEqual(await calls(DRAFTS, ['i']), [['trash', ['received', 'draft']]]);
+  });
+});
+
+describe('deleting what the core finds is all in Trash', () => {
+  const IN_TRASH = { ok: true, undo: [], deleted: 0, deletable: 1, staying: 0 };
+  const button = (sel: string) => dom.document.querySelector(`.modal ${sel}`)!.dispatchEvent(new dom.Event('click', { bubbles: true }));
+  const toasts = () => [...dom.document.querySelectorAll('.toast')].map((t) => t.textContent).join();
+  /** A core that deletes for good only when told the user agreed. */
+  const core = (answer: object) => {
+    store.state.mailboxes = [['i', 'inbox'], ['t', 'trash']].map(([id, role]) => ({ id, role, account_id: 'g', name: id })) as never;
+    fakeServer(['a', 'b']);
+    dom.document.querySelectorAll('.toast [aria-label=Dismiss]').forEach((b) => b.dispatchEvent(new dom.Event('click', { bubbles: true })));
+    const sent: [string[], boolean][] = [];
+    (api as unknown as Record<string, unknown>).trash = async (ids: string[], forever = false) => {
+      sent.push([ids, forever]);
+      return forever ? { ok: true, undo: [], deleted: 1, deletable: 0, staying: 0 } : answer;
+    };
+    return sent;
+  };
+  // The row says Inbox: the mail went to Trash elsewhere, such as on a phone.
+  const stale = { ...row('a'), mailbox_ids: ['i'] };
+
+  test('asks first when the row on screen is out of date, and deletes the same mail', async () => {
+    const sent = core(IN_TRASH);
+    const view = await viewOf('a', 0);
+    server = ['b']; // the Inbox no longer has it
+    const done = act(view as never, 'trash', [stale]);
+    await settle();
+    assert.deepEqual(sent, [[['a'], false]], 'nothing deleted for good yet');
+    assert.equal(view.readerThread, 'a', 'open again while it asks');
+    button('button.danger');
+    await done;
+    assert.deepEqual(sent[1], [['a'], true]);
+    assert.match(toasts(), /Deleted forever/);
+  });
+  test('keeps the conversation on screen while it asks and after Cancel, and asks once', async () => {
+    const sent = core(IN_TRASH);
+    const view = await viewOf('a', 0);
+    const inTrash = { ...row('a'), subject: 'Lunch', mailbox_ids: ['t', 'i'] };
+    const done = act(view as never, 'trash', [inTrash]);
+    await act(view as never, 'trash', [inTrash]);
+    await settle();
+    assert.equal(dom.document.querySelectorAll('.modal').length, 1);
+    assert.match(toasts(), /still checking/, 'says the second one did nothing');
+    assert.match(dom.document.querySelector('.modal')!.textContent!, /The mail in “Lunch” will be/);
+    assert.equal(view.readerThread, 'a');
+    button('button:not(.danger)');
+    await done;
+    assert.equal(view.readerThread, 'a');
+    assert.deepEqual(listed(view), ['a', 'b']);
+    assert.equal(sent.length, 1);
+  });
+  test('after Yes reads it again, so a reply that just came is moved and not missed', async () => {
+    const sent = core(IN_TRASH);
+    const view = await viewOf('a', 0);
+    (api as unknown as Record<string, unknown>).getThread = async (id: string) => ({ thread_id: id, messages: [{ id }, { id: 'reply' }] });
+    const done = act(view as never, 'trash', [{ ...row('a'), mailbox_ids: ['t'] }]);
+    await settle();
+    button('button.danger');
+    await done;
+    assert.deepEqual(sent, [[['a'], false], [['a', 'reply'], true]]);
+    assert.equal(view.readerThread, 'b', 'moves on once it is gone');
+  });
+  test('deletes nothing on Cancel', async () => {
+    const sent = core(IN_TRASH);
+    const done = act((await viewOf(null, 0)) as never, 'trash', [stale]);
+    await settle();
+    button('button:not(.danger)');
+    await done;
+    assert.equal(sent.length, 1);
+    assert.equal(toasts(), '');
+  });
+  test('says what Gmail keeps in Trash', async () => {
+    core({ ...IN_TRASH, staying: 1 });
+    const done = act((await viewOf(null, 0)) as never, 'trash', [stale]);
+    await settle();
+    assert.match(dom.document.querySelector('.modal')!.textContent!, /also have another label, such as Sent, will stay/);
+    button('button.danger');
+    await done;
+  });
+  test('says so when there was nothing to delete or move', async () => {
+    const sent = core({ ...IN_TRASH, deletable: 0 });
+    const view = await viewOf('a', 0);
+    await act(view as never, 'trash', [{ ...row('a'), mailbox_ids: ['t'] }]);
+    assert.equal(sent.length, 1);
+    assert.match(toasts(), /Already in Trash/);
+    assert.equal(view.readerThread, 'a', 'stays put');
+  });
+  test('unsubscribing never deletes for good', async () => {
+    const sent = core(IN_TRASH);
+    store.state.settings = { ...store.state.settings, trash_on_unsubscribe: true } as never;
+    (api as unknown as Record<string, unknown>).unsubscribe = async () => ({ via: 'one_click' });
+    const view = await viewOf('a', 0);
+    const done = actions.unsubscribe(view as never, { id: 'a', thread_id: 'a', flags: {}, mailbox_ids: ['t'], from: { email: 'news@x.test' }, unsubscribe: { one_click: true } } as never, false);
+    await settle();
+    if (dom.document.querySelector('.modal')) button('button.primary');
+    await done;
+    assert.deepEqual(sent, [[['a'], false]]);
+    assert.match(toasts(), /Already in Trash/);
   });
 });
