@@ -34,7 +34,7 @@
     "category": "Productivity",
     "shortDescription": "Email and calendar with an AI review queue",
     "longDescription": "satchel.email syncs your email and calendars locally, exposes them to AI agents through MCP and a readable folder, and lets agents propose replies and changes that you approve.",
-    "copyright": "© 2026 satchel.email",
+    "copyright": "© satchel.email",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/satchel"],
     "macOS": { "minimumSystemVersion": "11.0", "entitlements": null, "signingIdentity": null },
