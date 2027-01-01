@@ -317,6 +317,65 @@ async fn a_server_draft_opened_twice_is_still_deleted_when_discarded() {
     assert!(on_server(&fake).is_empty());
 }
 
+/// Undo opens the draft again before its move back has reached the server,
+/// which then gives the copy another id, as IMAP does (0102).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_draft_opened_while_its_copy_moves_still_replaces_it() {
+    for then in ["save", "discard", "send"] {
+        let (engine, fake, account, _dir) = setup().await;
+        fake.rekey_moves.store(true, Relaxed);
+        let raw = raw("other-app", "Me <me@x.test>", "From my phone", None);
+        fake.server_drafts.lock().unwrap().insert("phone".into(), raw.clone());
+        fake.originals.lock().unwrap().insert("phone".into(), raw);
+        let m = bring_down(&engine, &fake, &account, "phone", "Drafts");
+        open(&engine, &m).await;
+
+        fake.hold_ops.store(true, Relaxed);
+        let r = engine.handle(&Caller::User, Command::TrashDraft { message_id: m.clone() }).await.unwrap();
+        let placements = serde_json::from_value(r["undo"].clone()).unwrap();
+        engine.handle(&Caller::User, Command::Restore { placements }).await.unwrap();
+        let mut d = open(&engine, &m).await;
+        fake.hold_ops.store(false, Relaxed);
+        settled(&engine).await;
+        assert_eq!(fake.moves.lock().unwrap().len(), 2);
+
+        match then {
+            "save" => {
+                d.subject = "Changed".into();
+                save(&engine, &d).await;
+            }
+            "discard" => delete(&engine, d.id.as_ref().unwrap()).await,
+            _ => {
+                d.to = send_draft(&account).to;
+                engine.handle(&Caller::User, Command::Send { draft: d, version: None }).await.unwrap();
+            }
+        }
+        settled(&engine).await;
+        let left: &[&str] = if then == "save" { &["Changed"] } else { &[] };
+        assert_eq!(on_server(&fake), left, "{then}");
+    }
+}
+
+/// It was filed somewhere on purpose after the discard failed.
+#[tokio::test(flavor = "multi_thread")]
+async fn retrying_a_failed_discard_leaves_a_copy_moved_since() {
+    let (engine, fake, account, _dir) = setup().await;
+    fake.rekey_moves.store(true, Relaxed);
+    let id = save(&engine, &note(&account, "Filed")).await;
+    settled(&engine).await;
+    let m = bring_down(&engine, &fake, &account, "draft-1", "Drafts");
+    fake.refuse_draft_deletes.store(true, Relaxed);
+    delete(&engine, &id).await;
+    wait_for(|| engine.store().list_outbox().unwrap().iter().any(|o| o.status == "failed")).await;
+    fake.refuse_draft_deletes.store(false, Relaxed);
+    engine.handle(&Caller::User, Command::TrashDraft { message_id: m }).await.unwrap();
+    wait_for(|| fake.moves.lock().unwrap().len() == 1 && engine.store().list_outbox().unwrap().len() == 1).await;
+    let failed = engine.store().list_outbox().unwrap().remove(0).id;
+    engine.handle(&Caller::User, Command::RetryOutbox { id: failed }).await.unwrap();
+    settled(&engine).await;
+    assert_eq!(on_server(&fake), ["Filed"]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn retrying_a_failed_discard_leaves_a_draft_saved_again_alone() {
     let (engine, fake, account, _dir) = setup().await;

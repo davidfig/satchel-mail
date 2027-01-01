@@ -121,8 +121,40 @@ async fn deleting_the_conversation_later_keeps_the_draft_until_all_is_in_trash()
     }
 }
 
+/// Discarding an open draft takes that one only: not its sent copy, and not
+/// another draft in the conversation (0102).
+#[tokio::test(flavor = "multi_thread")]
+async fn discarding_one_draft_leaves_its_copy_and_other_drafts() {
+    for (engine, fake, account, _dir) in each_account_kind().await {
+        put_reply(&fake, "a-sent", "same", false, &["Sent"]);
+        let draft = put_reply(&fake, "b-draft", "same", true, &["Drafts"]);
+        put_reply(&fake, "other", "other", true, &["Drafts"]);
+        let discard = || engine.handle(&Caller::User, Command::TrashDraft { message_id: draft.clone() });
+
+        let undo: Vec<Placement> = serde_json::from_value(discard().await.unwrap()["undo"].clone()).unwrap();
+        assert_eq!(undo.iter().map(|p| &p.message_id).collect::<Vec<_>>(), [&draft]);
+        assert!(in_role(&engine, &account, "b-draft", Trash));
+        assert!(in_role(&engine, &account, "a-sent", Sent));
+        assert!(!in_role(&engine, &account, "a-sent", Trash));
+        assert!(!in_role(&engine, &account, "other", Trash));
+
+        // Again, with it in Trash: it isn't deleted for good.
+        assert_eq!(discard().await.unwrap()["undo"], serde_json::json!([]));
+        all_sent(&engine).await;
+        assert!(!fake.applied.lock().unwrap().iter().any(|a| a == "expunge"));
+
+        engine.handle(&Caller::User, Command::Restore { placements: undo }).await.unwrap();
+        assert!(!in_role(&engine, &account, "b-draft", Trash));
+        assert!(in_role(&engine, &account, "b-draft", Drafts));
+
+        let gone = engine.handle(&Caller::User, Command::TrashDraft { message_id: "gone".into() }).await.unwrap();
+        assert_eq!(gone["undo"], serde_json::json!([]));
+    }
+}
+
 #[test]
 fn agents_cannot_delete_drafts() {
+    assert!(!Command::TrashDraft { message_id: "m".into() }.allowed_for_agent());
     assert!(!Command::TrashDrafts { thread_ids: vec![] }.allowed_for_agent());
 }
 

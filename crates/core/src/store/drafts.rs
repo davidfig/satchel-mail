@@ -73,14 +73,18 @@ impl Store {
     }
 
     /// Save a new local draft opened from a server copy, tied to that copy in
-    /// the same commit, so deleting the copy can't miss that it's in use.
-    pub fn save_draft_of_copy(&self, d: &Draft, remote_id: &str) -> Result<String> {
+    /// the same commit, so deleting the copy can't miss that it's in use. The
+    /// copy may have moved since it was read, which can change its remote id:
+    /// `remote_id` is only for one that's gone.
+    pub fn save_draft_of_copy(&self, d: &Draft, message_id: &str, remote_id: &str) -> Result<String> {
         let id = new_id();
         let mut d = d.clone();
         d.id = Some(id.clone());
         self.w(|c| {
             let tx = c.transaction()?;
             tx.execute("INSERT INTO drafts (id, account_id, draft_json, updated_at) VALUES (?,?,?,?)", params![id, d.account_id, to_json(&d), now_ms()])?;
+            let now: Option<String> = tx.query_row("SELECT remote_id FROM messages WHERE id=?", [message_id], |r| r.get(0)).optional()?;
+            let remote_id = now.as_deref().unwrap_or(remote_id);
             tx.execute("INSERT INTO sync_cursors (account_id, key, value) VALUES (?,?,?)", params![d.account_id, format!("draft:{id}"), remote_id])?;
             tx.commit()?;
             Ok(())

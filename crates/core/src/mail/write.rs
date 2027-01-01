@@ -216,6 +216,14 @@ impl Engine {
         Ok(out)
     }
 
+    /// This message, unless it's in Trash (whatever else it's in) or gone.
+    pub(crate) fn not_in_trash(&self, id: String) -> Result<Vec<String>> {
+        let Some(r) = self.store.message_ref(&id)? else { return Ok(vec![]) };
+        let trash = self.store.mailbox_by_role(&r.account_id, MailboxRole::Trash)?;
+        let in_trash = trash.is_some_and(|t| r.mailboxes.iter().any(|(m, _, _)| *m == t.id));
+        Ok(if in_trash { vec![] } else { vec![id] })
+    }
+
     /// [`Self::trash`] for just these messages, leaving their copies alone: a
     /// draft that was sent can still have the sent message as its copy.
     pub(crate) fn trash_only(&self, ids: &[String], actor: &str) -> Result<()> {

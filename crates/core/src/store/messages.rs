@@ -245,6 +245,15 @@ impl Store {
     pub fn rekey_message(&self, message_id: &str, new_remote_id: &str, mailboxes: &[(String, Option<u32>)]) -> Result<()> {
         self.w(|c| {
             let tx = c.transaction()?;
+            // A draft opened from this copy follows it, or saving, sending or
+            // discarding that draft would look for the copy where it was (0102).
+            // Not once the draft is discarded: a delete that failed and is
+            // retried must not reach a copy the user has since filed elsewhere.
+            tx.execute(
+                "UPDATE sync_cursors SET value=?1 WHERE key IN (SELECT 'draft:'||id FROM drafts)
+                   AND (account_id, value)=(SELECT account_id, remote_id FROM messages WHERE id=?2)",
+                params![new_remote_id, message_id],
+            )?;
             // If sync already inserted the new copy, drop it in favour of the existing row.
             let dup: Option<String> = tx
                 .query_row(

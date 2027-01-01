@@ -220,7 +220,12 @@ impl MailProvider for Fake {
                 self.moved_ids.lock().unwrap().push(messages.iter().map(|m| m.remote_id.clone()).collect());
                 // Like IMAP: a moved message gets a new identity in its new folder.
                 for m in messages.iter().filter(|_| self.rekey_moves.load(std::sync::atomic::Ordering::Relaxed)) {
-                    out.rekeyed.push((m.id.clone(), format!("{to_remote_mailbox}#{}", m.id), vec![(to_remote_mailbox.clone(), Some(1))]));
+                    let rid = format!("{to_remote_mailbox}#{}", m.id);
+                    let mut drafts = self.server_drafts.lock().unwrap();
+                    if let Some(raw) = drafts.remove(&m.remote_id) {
+                        drafts.insert(rid.clone(), raw);
+                    }
+                    out.rekeyed.push((m.id.clone(), rid, vec![(to_remote_mailbox.clone(), Some(1))]));
                 }
             }
             ResolvedOp::CreateMailbox { name, path, .. } => {

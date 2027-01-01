@@ -11,6 +11,7 @@ import type { Draft } from '../../types';
 import { addrField } from './address-field';
 import { composerFiles } from './composer-files';
 import { draftSaver } from './draft-saver';
+import { discardDraft, discardOriginal } from './discarding';
 import { createEditor, formatMenu, isInPlace } from './editor/index';
 import { originalBlock } from './original';
 import { holdSends, releaseSends, sendsWaiting, sendWithUndo, stopSend } from './sending';
@@ -25,6 +26,8 @@ let open: { keep: () => void; save: () => Promise<boolean>; dirty: () => boolean
  *  that loads slowly can tell what it read is out of date. */
 let opens = 0;
 let closes = 0;
+/** How long Discard waits for files still being read. */
+const DISCARD_WAIT_MS = 5000;
 
 /** Why the app shouldn't restart now, for updating by itself: a message being written, not saved, or about to send. */
 export function composing(): string | null {
@@ -118,6 +121,8 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
   losesFormatting?: boolean;
   /** What it opens with isn't saved anywhere yet, so closing it must save. */
   unsaved?: boolean;
+  /** Save it as it opens, not at the next autosave, so it's in Drafts right away. */
+  saveNow?: boolean;
   /** Files to attach once it's open. */
   dropped?: Dropped;
 } = {}) {
@@ -231,7 +236,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     changed: touch,
     unlock: async () => {
       if (sending) {
-        toast('This message is being sent, so nothing was added to it.', { kind: 'error' });
+        toast('This message is being sent or discarded, so nothing was added to it.', { kind: 'error' });
         return false;
       }
       return (await convert()) && !closed;
@@ -298,13 +303,32 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
     close();
   };
   const discard = async () => {
-    if ((locked || files.reading() || draft.attachments.length || editor.value().body_text.trim() || draft.subject.trim()) && !(await confirmDialog('Discard draft?', 'This draft will be deleted.', 'Discard', true))) return;
-    // A save or file still on its way must not bring it back.
+    const written = locked || files.reading() || draft.attachments.length || editor.value().body_text.trim() || draft.subject.trim();
+    if (written && !(await confirmDialog('Discard draft?', 'This draft will be deleted.', 'Discard', true))) return;
+    if (sending) return;
+    // Nothing more can be typed or sent while it goes. Another message may
+    // have closed it behind the question; it's still discarded.
+    sending = true;
+    if (!closed) freeze();
+    // A save still on its way must not bring it back.
     forget();
     saver.stop();
+    // Undo brings back a file still being read too, unless it takes too long.
+    if (files.reading()) await Promise.race([files.settled(), new Promise((r) => window.setTimeout(r, DISCARD_WAIT_MS))]);
+    const missing = files.reading();
     await saver.settled();
-    if (draft.id) await api.deleteDraft(draft.id).catch(() => {});
+    const d = collect();
+    const { title, source } = opts;
+    let done = true;
+    if (locked && source) done = await discardOriginal(d, source, editDraft);
+    else if (written || d.id || d.to.length || d.cc.length || d.bcc.length || d.attachments.length) {
+      done = await discardDraft(d, (again) => openComposer(again, { title, unsaved: true, saveNow: true }), { missing });
+    }
     close();
+    if (done) return;
+    // Never over another message opened meanwhile. A formatted one is still in Drafts as it was.
+    if (!open) openComposer(d, { title, source, version, losesFormatting: locked, unsaved: !locked });
+    else if (!locked) hold({ draft: d, title, source, version });
   };
   // Send awaits a save (and maybe a confirm) before closing; a second
   // Cmd+Enter or click in that time must not send another copy.
@@ -444,6 +468,7 @@ export function openComposer(initial: Partial<Draft> & { account_id?: string }, 
       });
     },
   };
+  if (opts.saveNow) void saver.save();
   requestAnimationFrame(() => {
     if (closed) return;
     if (!to && !locked) (panel.querySelector('.field-input input') as HTMLInputElement | null)?.focus();

@@ -106,3 +106,4 @@ One file per decision. Copy `template.md`, use the next number, and add it here.
 | 0099 | [A draft's server copy goes with it](0099-a-drafts-server-copy-goes-with-it.md) | Accepted; refines 0030 |
 | 0100 | [Opening a draft that's waiting to be sent stops the send](0100-opening-a-draft-stops-its-send.md) | Accepted |
 | 0101 | [Delete in Drafts takes only the draft](0101-delete-in-drafts-takes-only-the-draft.md) | Accepted |
+| 0102 | [Undo for Discard](0102-undo-for-discard.md) | Accepted |

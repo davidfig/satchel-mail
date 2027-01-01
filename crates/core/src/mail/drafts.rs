@@ -132,7 +132,7 @@ impl Engine {
             ..Default::default()
         };
         // Saving or sending it replaces this server copy rather than adding one.
-        let id = self.store.save_draft_of_copy(&draft, &m.remote_id)?;
+        let id = self.store.save_draft_of_copy(&draft, message_id, &m.remote_id)?;
         if self.mode == Mode::Full && self.store.message_row(message_id)?.is_none() {
             // The copy was deleted while it was being opened: put it back.
             self.enqueue(&account, "save_draft", json!({ "draft_id": id }), "user")?;
