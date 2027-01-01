@@ -11,6 +11,13 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.39 (2027-01-01)
+
+- PDF attachments now open in Satchel's own document viewer, with pages, zoom and search (⌘F, or Ctrl+F on Windows and Linux). They look the same on every computer.
+- A PDF locked with a password asks for it when you open it.
+- Print a PDF with the new Print button or ⌘P (Ctrl+P on Windows and Linux). The desktop app opens it in your PDF app, ready to print. On the web, Chrome opens its print window, and Safari downloads the PDF for you to print.
+- Word files and other documents in Traditional Chinese now show their text instead of small boxes. Simplified Chinese, and some Traditional characters used in names and in Hong Kong, can still show as boxes. The fonts make the download about 24 MB bigger.
+
 ## 0.1.38 (2027-01-01)
 
 - Discarding a draft now shows an Undo button, and ⌘Z (Ctrl+Z on Linux) works too. The message opens again as a draft, with its attachments, and goes back in Drafts.
