@@ -11,6 +11,15 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.38 (2027-01-01)
+
+- Discarding a draft now shows an Undo button, and ⌘Z (Ctrl+Z on Linux) works too. The message opens again as a draft, with its attachments, and goes back in Drafts.
+- After you undo deleting a draft from the list, editing or discarding it no longer leaves the old copy in Drafts.
+- Highlighted text in Markdown attachments now shows as highlighted.
+- In document attachments, a character Satchel's fonts don't have now shows as a small box. Before, it was left out with no sign that it was missing.
+- A PDF or picture attached under another document type's name now opens as what it really is.
+- On the Mac, the About window now always shows the current year.
+
 ## 0.1.37 (2027-01-01)
 
 - Deleting a draft from the Drafts list now works on Gmail. Before, the draft disappeared for a moment and then came back.
