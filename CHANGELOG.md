@@ -11,6 +11,14 @@ workflow uses the section as the GitHub release notes and fails if it's missing
 or the page is out of date. See docs/RELEASING.md.
 -->
 
+## 0.1.37 (2027-01-01)
+
+- Deleting a draft from the Drafts list now works on Gmail. Before, the draft disappeared for a moment and then came back.
+- You can now delete a Gmail draft for good from Trash, and Empty Trash no longer puts it back in Drafts.
+- Deleting an unfinished reply from Drafts now deletes only the reply. Before, the mail you were answering went to Trash with it. Undo still brings the draft back.
+- A deleted draft no longer shows in its conversation as "Draft, not sent", and your Inbox no longer counts it or previews its text. You can still find it in Trash.
+- Deleting a conversation no longer permanently deletes a draft of it that was already in Trash.
+
 ## 0.1.36 (2026-12-25)
 
 - Opening a draft that's still counting down to send now stops the send, so your newer text is never replaced by the older version. If the draft was changed in another window, Satchel doesn't send it, and keeps both versions.
