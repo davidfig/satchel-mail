@@ -1,6 +1,8 @@
 // Run with `npm test`.
 
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, test } from 'node:test';
 import { GOLEMDOCS_BUILD, GOLEMDOCS_COMMIT, readFromViewer, viewerUrl } from '../src/lib/golemdocs.ts';
 
@@ -45,8 +47,44 @@ describe('readFromViewer: keys', () => {
 
 describe('viewerUrl', () => {
   test('is the pinned build’s page under the host’s base', () => {
-    assert.equal(GOLEMDOCS_BUILD, GOLEMDOCS_COMMIT.slice(0, 12));
+    assert.match(GOLEMDOCS_BUILD, new RegExp(`^${GOLEMDOCS_COMMIT.slice(0, 12)}-[0-9a-f]{6}$`));
     assert.equal(viewerUrl('golemdocs://localhost/'), `golemdocs://localhost/${GOLEMDOCS_BUILD}/viewer.html`);
     assert.equal(viewerUrl('http://127.0.0.1:7781/golemdocs'), `http://127.0.0.1:7781/golemdocs/${GOLEMDOCS_BUILD}/viewer.html`);
+  });
+});
+
+describe('the vendored fonts', () => {
+  const fonts = new URL(`../public/golemdocs/${GOLEMDOCS_BUILD}/fonts/`, import.meta.url);
+  const read = (path: string) => readFileSync(new URL(path, fonts));
+  const manifest = JSON.parse(read('manifest.json').toString()) as { families: { id: string; licenseFile?: string; page?: { coverage: string }; faces: { atlas: string; layout: string }[] }[] };
+
+  test('the folder is named for them, so a changed set is never read from the cache', () => {
+    assert.equal(GOLEMDOCS_BUILD.slice(13), createHash('sha256').update(read('manifest.json')).digest('hex').slice(0, 6));
+  });
+
+  test('every file they name is there', () => {
+    for (const f of manifest.families) {
+      const files = [f.licenseFile, f.page?.coverage, ...f.faces.flatMap((x) => [x.atlas, x.layout])].filter((p) => p !== undefined);
+      for (const p of files) assert.ok(existsSync(new URL(p, fonts)), p);
+    }
+  });
+
+  test('they draw Traditional Chinese, rare characters in names included', () => {
+    const ranges = manifest.families.filter((f) => f.id.startsWith('noto-sans-tc-')).map((f) => JSON.parse(read(f.page!.coverage).toString()) as number[]);
+    const has = (c: string) => ranges.some((r) => r.some((from, i) => i % 2 === 0 && c.codePointAt(0)! >= from && c.codePointAt(0)! <= r[i + 1]));
+    // Every Chinese character of Big5, the Traditional Chinese standard: 5,401 common and 7,652 less common.
+    const big5 = new TextDecoder('big5');
+    const missing: string[] = [];
+    let count = 0;
+    for (let hi = 0xa4; hi <= 0xf9; hi++) {
+      for (let lo = 0x40; lo <= 0xfe; lo++) {
+        if ((lo > 0x7e && lo < 0xa1) || (hi === 0xc6 && lo > 0x7e) || hi === 0xc7 || hi === 0xc8 || (hi === 0xf9 && lo > 0xd5)) continue;
+        const c = big5.decode(new Uint8Array([hi, lo]));
+        count++;
+        if (!has(c)) missing.push(c);
+      }
+    }
+    assert.equal(count, 13053);
+    assert.deepEqual(missing, []);
   });
 });

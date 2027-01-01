@@ -44,12 +44,12 @@ named golemdocs as the place to start for Office files.
   would fork tens of thousands of lines; an npm dependency would pull its
   whole toolchain into Satchel's build. The pinned build is a reviewable,
   reproducible artifact (rebuilding the same commit gives byte-identical
-  files), and the folder name changes with the build, so its files can be
-  cached forever.
+  files), and the folder name changes with the commit and the font list, so
+  its files can be cached forever.
 - **Committed, not fetched at build time.** Building Satchel needs neither
   golemdocs nor network access beyond the usual crates and npm packages, and
-  a release is exactly what was reviewed. The cost is repository size: 43 MB
-  in 135 files (10 MB of code, 33.3 MB of fonts). Git stores files by
+  a release is exactly what was reviewed. The cost is repository size: 69 MB
+  in 155 files (10 MB of code, 58.3 MB of fonts). Git stores files by
   content, so a later build whose fonts haven't changed adds only its code:
   each re-pin so far added between 0.1 and 3.1 MB, the most when the code
   chunks are renamed, which makes every code file new. The code grew from
@@ -70,9 +70,15 @@ named golemdocs as the place to start for Office files.
   runs nothing.
 - **The font set** is golemdocs' default for the viewer: the core atlases
   (Latin, Greek, Cyrillic) of Calibri, Cambria, Arial, Times New Roman and
-  Courier New, 33.3 MB. Other fonts are drawn in a stand-in (Georgia in Times
-  New Roman, Segoe UI in Arial, Consolas in Courier New) or in Calibri; CJK
-  text and characters outside the core atlases are drawn as small boxes. Every font
+  Courier New, 33.3 MB; and since 2027-01-01 all five files of Traditional
+  Chinese (Noto Sans TC), 25.1 MB, because David gets Word files in it. They
+  hold every Chinese character of Big5, where the first two alone would miss rarer ones in
+  people's names. Other fonts are drawn in a stand-in (Georgia in Times New
+  Roman, Segoe UI in Arial, Consolas in Courier New) or in Calibri. Characters
+  none of these has are drawn as small boxes: about a third of the common
+  Simplified Chinese ones, all Japanese kana and Korean hangul, and Traditional
+  ones outside Big5: some in names (堃, 喆, 犇) and many of Hong Kong's, in
+  place names and written Cantonese (邨, 鰂, 着, 嘅, 咗). Every font
   golemdocs has is 174 MB, too much to ship; Calibri alone (7 MB) loses too much.
   `VIEWER_FONTS` passed to the script changes the set.
 - **Loaded lazily, in a sandbox, offline.** Nothing of golemdocs loads until a
@@ -116,7 +122,8 @@ named golemdocs as the place to start for Office files.
 - Word, OpenDocument, Markdown and web-page attachments show in the reading
   pane, drawn the same on every platform, with nothing fetched and no script
   run. Copy and find work inside the document.
-- The app is about 38 MB larger (the desktop binary embeds the files); an
+- The desktop binary embeds the files, so they add about 55 MB to each
+  download; about 24 MB of that is the Chinese fonts, which hardly compress; an
   update to the viewer is a new vendored build, reviewed like any change.
   The pin is reviewed before each release, the first step of the release
   checklist ([RELEASING.md](../RELEASING.md)); it is never updated

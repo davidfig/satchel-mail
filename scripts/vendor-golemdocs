@@ -5,14 +5,17 @@
 #   scripts/vendor-golemdocs REF        pin REF (a commit, tag or branch) and build it
 #
 # Clones golemdocs into a temporary folder, checks out the pinned commit, builds
-# its viewer (`build:viewer`, with the default font set) and copies the result
+# its viewer (`build:viewer`, with the fonts below) and copies the result
 # into ui/public/golemdocs/<build>/, replacing the previous build. The pin lives
-# in ui/src/lib/golemdocs.ts, which the UI reads to find the folder.
+# in ui/src/lib/golemdocs.ts, which the UI reads to find the folder. <build> is
+# the commit and a hash of the font list: its files are cached for a year, so
+# the folder must change when either does.
 #
 #   GOLEMDOCS_REPO   where to clone from (default the GitHub repository; a local
 #                    checkout is faster and is never modified)
-#   VIEWER_FONTS     passed to the build to change the font set (see golemdocs'
-#                    docs/architecture/viewer.md); the default is Satchel's choice
+#   VIEWER_FONTS     another font set (see golemdocs' docs/architecture/viewer.md);
+#                    the default, FONTS below, is Satchel's choice, and what the
+#                    next run without this goes back to
 #
 # Needs git, node and pnpm. The output is committed, so building Satchel never
 # needs golemdocs or its toolchain.
@@ -23,6 +26,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO="${GOLEMDOCS_REPO:-https://github.com/davidfig/golemdocs.git}"
 PIN="$ROOT/ui/src/lib/golemdocs.ts"
 OUT="$ROOT/ui/public/golemdocs"
+# golemdocs' own default set, and Traditional Chinese (0062).
+FONTS="${VIEWER_FONTS:-calibri,cambria,arial,times-new-roman,courier-new,noto-sans-tc-1,noto-sans-tc-2,noto-sans-tc-3,noto-sans-tc-4,noto-sans-tc-5}"
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -37,14 +42,15 @@ else
   commit="$(sed -n "s/^export const GOLEMDOCS_COMMIT = '\([0-9a-f]\{40\}\)';$/\1/p" "$PIN")"
 fi
 [[ ${#commit} -eq 40 ]] || { echo "no commit to build" >&2; exit 1; }
-build="${commit:0:12}"
 git -C "$src" checkout --quiet --detach "$commit"
-echo "Building golemdocs $build"
+echo "Building golemdocs ${commit:0:12}"
 
-(cd "$src" && pnpm install --frozen-lockfile --silent && pnpm --filter @golemdocs/client build:viewer)
+(cd "$src" && pnpm install --frozen-lockfile --silent && VIEWER_FONTS="$FONTS" pnpm --filter @golemdocs/client build:viewer)
 
 dist="$src/client/dist-viewer"
 [[ -f "$dist/viewer.html" && -f "$dist/fonts/manifest.json" ]] || { echo "build has no viewer.html or fonts" >&2; exit 1; }
+
+build="${commit:0:12}-$(shasum -a 256 "$dist/fonts/manifest.json" | cut -c1-6)"
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
@@ -55,7 +61,7 @@ cat > "$OUT/$build/SOURCE.md" <<NOTE
 
 Built by \`scripts/vendor-golemdocs\` from golemdocs commit
 \`$commit\` (https://github.com/davidfig/golemdocs/commit/$commit),
-\`pnpm --filter @golemdocs/client build:viewer\`. AGPL-3.0, like Satchel; the
+\`VIEWER_FONTS=$FONTS pnpm --filter @golemdocs/client build:viewer\`. AGPL-3.0, like Satchel; the
 fonts carry their own licenses beside them in \`fonts/\`. Don't edit these
 files: rebuild them with the script. See docs/decisions/0062-golemdocs-viewer.md.
 NOTE

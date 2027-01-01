@@ -4,7 +4,8 @@ Usage: python3 scripts/third-party-licenses.py OUT [--target TRIPLE]
 
 Covers the crates linked into the `satchel` CLI and the desktop app (normal
 dependencies only, for TRIPLE, default the host) and the npm packages the UI
-bundles (ui/package.json "dependencies"). Each license text is printed once,
+bundles (ui/package.json "dependencies"), and the vendored document viewer
+with its fonts (ui/public/golemdocs). Each license text is printed once,
 followed by every package it covers. A package that ships no license file
 gets the standard text of its declared license (MIT, Zlib or BSD-3-Clause
 with its authors, or a pointer to the Apache-2.0 or MPL-2.0 text above); any
@@ -149,6 +150,16 @@ def npm_packages():
         yield name, manifest['version'], manifest.get('license', '?'), author, pkg
 
 
+def viewer_files():
+    """(line, license file) for the vendored golemdocs build and each of its fonts."""
+    for build in sorted((ROOT / 'ui/public/golemdocs').iterdir()):
+        if not (build / 'viewer.html').is_file():
+            continue
+        yield f'golemdocs viewer {build.name}', build / 'LICENSE'
+        for f in json.loads((build / 'fonts/manifest.json').read_text(encoding='utf-8'))['families']:
+            yield f'font {f["id"]} (in the golemdocs viewer)', build / 'fonts' / f['licenseFile']
+
+
 def add(texts, text, user):
     key = hashlib.sha256(text.encode()).hexdigest()
     texts.setdefault(key, (text, []))[1].append(user)
@@ -177,6 +188,10 @@ def main():
             unfiled.append((line, license, authors))
         for f in files:
             add(texts, f.read_text(encoding='utf-8', errors='replace').strip(), f'{line}: {f.name}')
+
+    for line, f in viewer_files():
+        count += 1
+        add(texts, f.read_text(encoding='utf-8', errors='replace').strip(), f'{line}: {f.name}')
 
     missing = []
     for line, license, authors in unfiled:
