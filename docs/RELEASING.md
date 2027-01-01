@@ -9,7 +9,7 @@ release. Why it's signed this way: [0059](decisions/0059-signing-releases.md).
 1. **Review the document viewer's pin.** Compare the golemdocs commit Satchel
    ships (`GOLEMDOCS_COMMIT` in `ui/src/lib/golemdocs.ts`) with golemdocs'
    `main`: in a golemdocs checkout,
-   `git log <pin>..origin/main -- client/src/viewer client/src/formats client/src/layout docx pdf odt`,
+   `git log <pin>..origin/main -- client/src/viewer client/src/ui client/src/formats client/src/layout docx pdf odt`,
    or GitHub's compare view. If there are viewer or format fixes worth
    shipping, run `scripts/vendor-golemdocs main` (or a specific commit), check
    a DOCX, an HTML and an SVG attachment in the app, Escape, ←/→ and `f`

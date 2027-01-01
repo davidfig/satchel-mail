@@ -49,27 +49,30 @@ named golemdocs as the place to start for Office files.
 - **Committed, not fetched at build time.** Building Satchel needs neither
   golemdocs nor network access beyond the usual crates and npm packages, and
   a release is exactly what was reviewed. The cost is repository size: 43 MB
-  in 134 files (9.7 MB of code, 33.3 MB of fonts). Git stores files by
+  in 135 files (10 MB of code, 33.3 MB of fonts). Git stores files by
   content, so a later build whose fonts haven't changed adds only its code:
   each re-pin so far added between 0.1 and 3.1 MB, the most when the code
   chunks are renamed, which makes every code file new. The code grew from
   4.4 MB at the 0.33 pin because the build carries golemdocs' spreadsheet,
   slides and media views; Satchel sends them no files, so they never load.
-- **The pin:** golemdocs `0ead4c80391a3099c5a01a72bb4928b1a783ef10`
-  (https://github.com/davidfig/golemdocs/commit/0ead4c80391a3099c5a01a72bb4928b1a783ef10,
-  after its 0.51.0 release, with a fix so `.mht` web pages open like
-  `.mhtml` ones). Since the previous pin (`1efae91a0b84`, after
-  0.33.0) the viewer gained Screen Reader Mode, a loading screen and a
-  grouped toolbar with the app's icons; its messages gained optional
-  `screenReader`, `contrast`, `statusBar` and `view` fields, which Satchel
-  doesn't send. Its HTML-page view, which runs a page's scripts, is only on
-  golemdocs' own share page: the viewer page Satchel frames still reads HTML
-  into its document model and runs nothing.
+- **The pin:** golemdocs `3f19d43a574a7dd4a6bdba30e243548dc04e6fbe`
+  (https://github.com/davidfig/golemdocs/commit/3f19d43a574a7dd4a6bdba30e243548dc04e6fbe,
+  after its 0.71.2 release). Since the previous pin (`0ead4c80391a`, after
+  0.51.0) the messages, the sandbox and the policy the viewer needs are the
+  same. Markdown `==highlights==` are drawn; a character the bundled fonts
+  lack is a small box instead of a gap; a PDF or picture under another
+  format's name opens as what it is; and a PDF locked with a password asks for
+  it inside the frame (Satchel sends it PDFs only under such a name). That
+  prompt is a form, which Chromium blocks in a frame without `allow-forms`:
+  there only Cancel works. The fix belongs in golemdocs, not in a looser
+  sandbox. Its HTML-page view, which runs a page's scripts, is still not in
+  the viewer page Satchel frames: that reads HTML into its document model and
+  runs nothing.
 - **The font set** is golemdocs' default for the viewer: the core atlases
   (Latin, Greek, Cyrillic) of Calibri, Cambria, Arial, Times New Roman and
   Courier New, 33.3 MB. Other fonts are drawn in a stand-in (Georgia in Times
   New Roman, Segoe UI in Arial, Consolas in Courier New) or in Calibri; CJK
-  text and characters outside the core atlases are drawn as missing. Every font
+  text and characters outside the core atlases are drawn as small boxes. Every font
   golemdocs has is 174 MB, too much to ship; Calibri alone (7 MB) loses too much.
   `VIEWER_FONTS` passed to the script changes the set.
 - **Loaded lazily, in a sandbox, offline.** Nothing of golemdocs loads until a
