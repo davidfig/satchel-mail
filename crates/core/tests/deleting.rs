@@ -263,6 +263,154 @@ async fn undoing_a_delete_or_archive_puts_mail_back() {
     }
 }
 
+async fn undo(engine: &Arc<Engine>, placements: Vec<Placement>) {
+    engine.handle(&Caller::User, Command::Restore { placements }).await.unwrap();
+}
+
+/// What an Outlook sync does when a folder's changes say a message left it.
+fn server_says_it_left(fake: &Fake, engine: &Engine, account: &str, id: &str, role: MailboxRole) {
+    let ctx = fake.ctx.lock().unwrap().clone().unwrap();
+    let mb = engine.store().mailbox_by_role(account, role).unwrap().unwrap();
+    ctx.store.remove_from_mailbox(id, &mb.id).unwrap();
+}
+
+/// Delete, undo, delete, undo: a sync between the last two reports the second
+/// delete while its undo waits. That must not take the message off the list.
+#[tokio::test(flavor = "multi_thread")]
+async fn undoing_a_second_delete_survives_a_sync_that_saw_the_delete() {
+    let (engine, fake, account, _dir) = setup_imap().await;
+    fake.rekey_moves.store(true, Ordering::Relaxed);
+    let id = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await.remove(0);
+    undo(&engine, trash(&engine, &id).await).await;
+    let placements = trash(&engine, &id).await;
+    wait_for(|| fake.moves.lock().unwrap().len() == 3).await;
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    fake.hold_ops.store(true, Ordering::Relaxed);
+    undo(&engine, placements).await;
+    server_says_it_left(&fake, &engine, &account, &id, Inbox);
+    assert_eq!(in_list(&engine, Inbox).await.iter().filter(|s| *s == "Alarm bill").count(), 1, "still back in the Inbox");
+    fake.hold_ops.store(false, Ordering::Relaxed);
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    assert!(in_list(&engine, Inbox).await.contains(&"Alarm bill".to_string()));
+    assert_eq!(fake.moves.lock().unwrap().last().unwrap(), "INBOX");
+}
+
+/// The same a step earlier: the sync reports the first undo while the second
+/// delete waits. Undo must still find the message, or it stays in the
+/// server's Trash, which empties itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_still_reaches_the_server_after_a_sync_saw_the_last_undo() {
+    let (engine, fake, account, _dir) = setup_imap().await;
+    fake.rekey_moves.store(true, Ordering::Relaxed);
+    let id = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await.remove(0);
+    undo(&engine, trash(&engine, &id).await).await;
+    wait_for(|| fake.moves.lock().unwrap().len() == 2).await;
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    fake.hold_ops.store(true, Ordering::Relaxed);
+    let placements = trash(&engine, &id).await;
+    server_says_it_left(&fake, &engine, &account, &id, Trash);
+    undo(&engine, placements).await;
+    fake.hold_ops.store(false, Ordering::Relaxed);
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    assert_eq!(fake.moves.lock().unwrap().last().unwrap(), "INBOX", "the server has it in the Inbox, not Trash");
+    assert!(in_list(&engine, Inbox).await.contains(&"Alarm bill".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_says_so_when_the_message_is_gone() {
+    let (engine, fake, account, _dir) = setup_imap().await;
+    let id = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await.remove(0);
+    let other = engine.store().message_id_by_remote(&account, "r3").unwrap().unwrap();
+    let mut placements = trash(&engine, &id).await;
+    placements.extend(trash(&engine, &other).await);
+    engine.store().delete_message(&id).unwrap();
+    assert!(engine.handle(&Caller::User, Command::Restore { placements }).await.is_err(), "not \"Moved back\"");
+    assert!(in_list(&engine, Inbox).await.contains(&"Invoice".to_string()), "the one it still has goes back");
+}
+
+/// A reply came to a conversation already in Trash. Deleting both deletes the
+/// old message for good, so Undo is only about the reply, and it worked.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_leaves_out_what_the_delete_removed_for_good() {
+    for (engine, fake, account, _dir) in each_account_kind().await {
+        let ids = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "Trash"), ("i2", "Alarm reply", "INBOX")]).await;
+        let r = engine.handle(&Caller::User, Command::Trash { message_ids: ids.clone() }).await.unwrap();
+        let placements: Vec<Placement> = serde_json::from_value(r["undo"].clone()).unwrap();
+        assert_eq!(placements.iter().map(|p| &p.message_id).collect::<Vec<_>>(), [&ids[1]]);
+        undo(&engine, placements).await;
+        assert!(in_list(&engine, Inbox).await.contains(&"Alarm reply".to_string()));
+    }
+}
+
+/// The row can go while the server is being asked. The move was made, so it's
+/// done: retrying would hold back every change queued after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_whose_message_went_meanwhile_is_not_retried() {
+    let (engine, fake, account, _dir) = setup_imap().await;
+    fake.rekey_moves.store(true, Ordering::Relaxed);
+    let id = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await.remove(0);
+    fake.hold_ops.store(true, Ordering::Relaxed);
+    trash(&engine, &id).await;
+    engine.store().delete_message(&id).unwrap();
+    fake.hold_ops.store(false, Ordering::Relaxed);
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    assert_eq!(fake.moves.lock().unwrap().len(), 1);
+}
+
+/// A waiting flag change says nothing about where the message is.
+#[tokio::test(flavor = "multi_thread")]
+async fn mail_moved_elsewhere_leaves_the_list_while_a_flag_change_waits() {
+    let (engine, fake, account, _dir) = setup_imap().await;
+    let id = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await.remove(0);
+    fake.hold_ops.store(true, Ordering::Relaxed);
+    engine.handle(&Caller::User, Command::SetFlags { message_ids: vec![id.clone()], seen: None, flagged: Some(true) }).await.unwrap();
+    server_says_it_left(&fake, &engine, &account, &id, Inbox);
+    assert!(!in_list(&engine, Inbox).await.contains(&"Alarm bill".to_string()));
+    fake.hold_ops.store(false, Ordering::Relaxed);
+}
+
+/// One move finishing must not show the message where that move put it while
+/// a newer one waits. Here the first delete finishes before the undo: the
+/// second delete must be a move to Trash, not a delete for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_delete_while_the_undo_waits_is_not_for_good() {
+    let (engine, fake, account, _dir) = setup_imap().await;
+    fake.rekey_moves.store(true, Ordering::Relaxed);
+    let id = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await.remove(0);
+    fake.hold_ops.store(true, Ordering::Relaxed);
+    undo(&engine, trash(&engine, &id).await).await;
+    fake.let_through.store(1, Ordering::Relaxed);
+    wait_for(|| engine.store().list_outbox().unwrap().len() == 1).await;
+    let placements = trash(&engine, &id).await;
+    undo(&engine, placements).await;
+    fake.hold_ops.store(false, Ordering::Relaxed);
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    assert!(!fake.applied.lock().unwrap().contains(&"expunge".to_string()), "deleted for good");
+    assert_eq!(*fake.moves.lock().unwrap(), ["Trash", "INBOX", "Trash", "INBOX"]);
+    assert!(in_list(&engine, Inbox).await.contains(&"Alarm bill".to_string()));
+}
+
+/// Here the first undo finishes while the second delete waits: the second
+/// undo must still see the message as in Trash, and move it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_undo_counts_when_the_first_has_only_just_finished() {
+    let (engine, fake, account, _dir) = setup_imap().await;
+    fake.rekey_moves.store(true, Ordering::Relaxed);
+    let id = deliver_and_sync(&engine, &fake, &account, &[("i1", "Alarm bill", "INBOX")]).await.remove(0);
+    let placements = trash(&engine, &id).await;
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    fake.hold_ops.store(true, Ordering::Relaxed);
+    undo(&engine, placements).await;
+    let placements = trash(&engine, &id).await;
+    fake.let_through.store(1, Ordering::Relaxed);
+    wait_for(|| engine.store().list_outbox().unwrap().len() == 1).await;
+    undo(&engine, placements).await;
+    fake.hold_ops.store(false, Ordering::Relaxed);
+    wait_for(|| engine.store().list_outbox().unwrap().is_empty()).await;
+    assert_eq!(*fake.moves.lock().unwrap(), ["Trash", "INBOX", "Trash", "INBOX"]);
+    assert!(in_list(&engine, Inbox).await.contains(&"Alarm bill".to_string()));
+}
+
 /// A Gmail account with one draft in Drafts. Gmail never takes the Drafts
 /// label off a draft, even in Trash.
 async fn gmail_draft() -> (Arc<Engine>, Arc<Fake>, String, tempfile::TempDir, String) {

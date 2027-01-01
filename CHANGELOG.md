@@ -17,6 +17,7 @@ or the page is out of date. See docs/RELEASING.md.
 - A PDF locked with a password asks for it when you open it.
 - Print a PDF with the new Print button or ⌘P (Ctrl+P on Windows and Linux). The desktop app opens it in your PDF app, ready to print. On the web, Chrome opens its print window, and Safari downloads the PDF for you to print.
 - Word files and other documents in Traditional Chinese now show their text instead of small boxes. Simplified Chinese, and some Traditional characters used in names and in Hong Kong, can still show as boxes. The fonts make the download about 24 MB bigger.
+- Fixed: deleting a message, undoing, and deleting it again within a few seconds could hide the message, leave it in Trash after Undo said "Moved back", or delete it for good. Gmail accounts weren't affected.
 
 ## 0.1.38 (2027-01-01)
 

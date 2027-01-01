@@ -166,8 +166,10 @@ impl Engine {
             }
             Command::Trash { message_ids } => {
                 self.require_full()?;
-                let undo = self.placements(&message_ids)?;
+                let mut undo = self.placements(&message_ids)?;
                 self.trash(&message_ids, &caller.actor())?;
+                // What was in Trash already is deleted for good: nothing to undo.
+                undo.retain(|p| !matches!(self.store.message_ref(&p.message_id), Ok(None)));
                 ok(json!({ "ok": true, "undo": undo }))
             }
             Command::TrashDrafts { thread_ids } => {

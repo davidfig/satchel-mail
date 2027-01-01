@@ -156,7 +156,12 @@ export async function act(view: MailView, kind: Action, threads = view.targetThr
 /** Puts moved messages back, then shows the list as it is now, with the
  *  cursor on `back` if given. */
 async function restore(view: MailView, placements: Placement[], back?: { id: string; open: boolean }) {
-  await api.restore(placements);
+  try {
+    await api.restore(placements);
+  } catch (e) {
+    void view.refresh(); // some may have gone back
+    throw e;
+  }
   if (back) void view.returnTo(back.id, back.open);
   else void view.refresh();
 }

@@ -241,10 +241,18 @@ impl Store {
         Ok(())
     }
 
-    /// Replace the remote identity of a message (e.g. IMAP MOVE assigned a new UID).
-    pub fn rekey_message(&self, message_id: &str, new_remote_id: &str, mailboxes: &[(String, Option<u32>)]) -> Result<()> {
+    /// Replace the remote identity of a message that the op `op_id` moved (e.g.
+    /// IMAP MOVE assigned a new UID). It stays filed where the user last put
+    /// it if a newer move waits: shown where this one left it, a second delete
+    /// would find it in Trash and delete it for good.
+    pub fn rekey_message(&self, op_id: &str, message_id: &str, new_remote_id: &str, mailboxes: &[(String, Option<u32>)]) -> Result<()> {
         self.w(|c| {
             let tx = c.transaction()?;
+            // Gone here while the server was asked: the next sync brings it
+            // back. Failing would retry a move the server has already made.
+            if !tx.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)", [message_id], |r| r.get::<_, bool>(0))? {
+                return Ok(());
+            }
             // A draft opened from this copy follows it, or saving, sending or
             // discarding that draft would look for the copy where it was (0102).
             // Not once the draft is discarded: a delete that failed and is
@@ -267,7 +275,9 @@ impl Store {
                 tx.execute("DELETE FROM messages WHERE id=?", [d])?;
             }
             tx.execute("UPDATE messages SET remote_id=?, version=version+1, mirrored=0 WHERE id=?", params![new_remote_id, message_id])?;
-            Self::set_memberships_tx(&tx, message_id, mailboxes)?;
+            if !Self::filing_pending_tx(&tx, message_id, Some(op_id))? {
+                Self::set_memberships_tx(&tx, message_id, mailboxes)?;
+            }
             tx.commit()?;
             Ok(())
         })?;
@@ -323,11 +333,17 @@ impl Store {
         Ok(())
     }
 
-    /// Remove a message from one mailbox; deletes it when no memberships remain.
+    /// Record that the server no longer has a message in a mailbox; deletes it
+    /// when no memberships remain. Not while the user's own move of it waits:
+    /// the server may be reporting an earlier move that this one undoes, and
+    /// the op sets the mailboxes when it runs.
     pub fn remove_from_mailbox(&self, message_id: &str, mailbox_id: &str) -> Result<()> {
         let thread = self.thread_of(message_id)?;
         self.w(|c| {
             let tx = c.transaction()?;
+            if Self::filing_pending_tx(&tx, message_id, None)? {
+                return Ok(());
+            }
             tx.execute("DELETE FROM message_mailboxes WHERE message_id=? AND mailbox_id=?", [message_id, mailbox_id])?;
             let freed = Self::blob_hashes_tx(&tx, "id=? AND NOT EXISTS (SELECT 1 FROM message_mailboxes WHERE message_id=?)", [message_id, message_id])?;
             tx.execute(

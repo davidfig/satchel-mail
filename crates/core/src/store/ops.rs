@@ -93,6 +93,20 @@ impl Store {
         )
     }
 
+    /// Whether a move, label change or delete of this message is still waiting
+    /// for the server, other than the op `except`. Narrower than
+    /// [`Store::change_pending`]: a waiting flag change says nothing about
+    /// where the message is.
+    pub(super) fn filing_pending_tx(c: &rusqlite::Connection, message_id: &str, except: Option<&str>) -> rusqlite::Result<bool> {
+        c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM ops o, json_each(o.payload_json, '$.refs') j
+               WHERE o.account_id=(SELECT account_id FROM messages WHERE id=?1) AND o.status IN ('pending','sending')
+                 AND o.id IS NOT ?2 AND json_extract(j.value, '$.id')=?1)",
+            params![message_id, except],
+            |r| r.get(0),
+        )
+    }
+
     pub fn has_pending_ops(&self, account_id: &str) -> Result<bool> {
         self.r(|c| {
             let n: i64 = c.query_row("SELECT COUNT(*) FROM ops WHERE account_id=? AND status='pending'", [account_id], |r| r.get(0))?;

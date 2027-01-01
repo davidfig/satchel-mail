@@ -82,6 +82,8 @@ pub struct Fake {
     pub labels: Mutex<Vec<(Vec<String>, Vec<String>)>>,
     /// Keep ops from reaching the server, as if the connection were slow.
     pub hold_ops: std::sync::atomic::AtomicBool,
+    /// How many ops to let through while `hold_ops` is on.
+    pub let_through: std::sync::atomic::AtomicUsize,
     /// The context of the latest sync, for writing as a sync would.
     pub ctx: Mutex<Option<SyncCtx>>,
     /// Make each sync take a few seconds, like a long pass over a big account.
@@ -152,6 +154,10 @@ impl MailProvider for Fake {
     }
     async fn apply(&self, ctx: &SyncCtx, op: &ResolvedOp) -> Result<ApplyOutcome> {
         while self.hold_ops.load(std::sync::atomic::Ordering::Relaxed) {
+            let one = |n: usize| n.checked_sub(1);
+            if self.let_through.fetch_update(std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed, one).is_ok() {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         if let ResolvedOp::SetFlags { .. } = op {

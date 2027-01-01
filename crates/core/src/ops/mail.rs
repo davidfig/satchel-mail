@@ -176,7 +176,7 @@ impl Engine {
                 .iter()
                 .filter_map(|(r, uid)| ctx.mailbox_local_id(r).ok().flatten().map(|id| (id, *uid)))
                 .collect();
-            self.store.rekey_message(&local_id, &new_remote, &local_mbs)?;
+            self.store.rekey_message(&op.id, &local_id, &new_remote, &local_mbs)?;
         }
         ctx.messages_changed();
         Ok(())
